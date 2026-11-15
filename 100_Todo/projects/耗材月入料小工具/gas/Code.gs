@@ -188,7 +188,9 @@ function getLatestCount(targetDate) {
   for (let r = 1; r < data.length; r++) {
     const id = data[r][0];
     if (id && data[r][colToUse] !== "") {
-      counts[id] = Number(data[r][colToUse]);
+      // 數字照舊；「夠/不夠」標記（文字）要原樣保留，不能被 Number() 變成 NaN
+      const cell = data[r][colToUse];
+      counts[id] = (typeof cell === "string" && isNaN(Number(cell))) ? cell : Number(cell);
     }
   }
 
@@ -351,6 +353,24 @@ function writeColumnBatch_(sheet, colIdx, idRowMap, countsMap, countBy) {
 // ── GET order ───────────────────────────────────────────────────
 // 根據最新盤點資料計算各品項訂購量
 
+// 盤點格子裡的「夠/不夠」標記：新格式 "2w夠" "2w不夠" "4w夠" "4w不夠"，
+// 也認得舊格式 "2w_ok" "2w_no"。不是標記就回傳 null（當一般數字處理）。
+function parseMark_(raw) {
+  if (typeof raw !== "string") return null;
+  const m = raw.match(/^(2w|4w)(夠|不夠)$/);
+  if (m) return { mode: m[1], ok: m[2] === "夠" };
+  if (raw === "2w_ok") return { mode: "2w", ok: true };
+  if (raw === "2w_no") return { mode: "2w", ok: false };
+  return null;
+}
+
+// 只接受真正的數字；標記文字、空白、NaN 一律當「沒盤到」(null)
+function numOrNull_(v) {
+  if (v === undefined || v === null || v === "") return null;
+  const n = Number(v);
+  return isFinite(n) ? n : null;
+}
+
 function getOrder() {
   const latestResult = getLatestCount(null);
   const counts       = latestResult.counts;
@@ -359,6 +379,7 @@ function getOrder() {
   // 使用原始品項（不展開），避免重複計算
   const baseItems = buildBaseItems().filter(it => it.status === "啟用");
   const orderItems = [];
+  const okItems    = [];
 
   baseItems.forEach(item => {
     const id = item.id;
@@ -368,19 +389,53 @@ function getOrder() {
     let baselineDisp = 0;
     let safetyDisp   = 0;
 
+    // 「夠/不夠」標記：夠 = 不叫貨（庫存視為兩週=安全量／四週=基準量）；
+    // 不叫貨的判斷完全看標記，不再拿數字去算，避免把「夠」誤當成 0。
+    // 並存型（z1/z2）兩個位置只要有一個「不夠」就算不夠。
+    let mark = null;
     if (item.fixed > 0) {
-      // 固定補貨量：count.html 送來的是哨兵數字（夠=safety+1, 不夠=0, 未填=null）
-      // 低於安全量（raw <= safety）或未填（null 視為安全優先，叫貨）才叫固定數
-      const raw = counts[id] !== undefined ? Number(counts[id]) : null;
-      current = raw;
-      if (raw === null || raw <= item.safety) { suggested = item.fixed; }
-      if (item.safety > 0 && raw !== null && raw <= item.safety) warning = true;
+      const r = counts[id];
+      mark = parseMark_(r);
+      // 舊格式：夠 = 安全量+1、不夠 = 0（只有純數字才可能是舊哨兵）
+      if (!mark && numOrNull_(r) !== null) mark = { mode: "4w", ok: Number(r) > item.safety };
+    } else if (item.backupZone) {
+      mark = parseMark_(counts[id + "_bk"]);
+    } else if (item.zone2) {
+      const m1 = parseMark_(counts[id + "_z1"]), m2 = parseMark_(counts[id + "_z2"]);
+      mark = (m1 && !m1.ok) ? m1 : (m2 && !m2.ok) ? m2 : (m1 || m2);
+    } else {
+      mark = parseMark_(counts[id]);
+    }
+
+    if (mark) {
+      // 備存型的 baseline/safety 是採購單位（不換算）；其他分裝品項是小單位，要換成採購單位
+      const conv = v => (item.isBulk && !item.backupZone) ? (v > 0 ? Math.max(1, Math.floor(v / item.ratio)) : 0) : v;
+      const baseU = item.fixed > 0 ? item.baseline : conv(item.baseline);
+      const safeU = item.fixed > 0 ? item.safety   : conv(item.safety);
+      const twoW  = mark.mode === "2w";
+      if (mark.ok) {
+        // 夠：不叫貨，庫存顯示成「達標量」（兩週=安全量；沒設安全量就用基準量）
+        current = twoW ? (safeU > 0 ? safeU : baseU) : baseU;
+      } else {
+        // 不夠：兩週叫安全量、四週叫基準量；固定補貨品項叫固定量；沒設定時保底叫 1
+        suggested = item.fixed > 0 ? item.fixed : (twoW ? (safeU > 0 ? safeU : baseU) : baseU);
+        if (!(suggested > 0)) suggested = 1;
+        warning = true;
+        current = null; // 「不夠」不知道實際剩多少，不顯示假的 0
+      }
+      baselineDisp = item.fixed > 0 ? item.fixed : baseU;
+      safetyDisp   = safeU;
+
+    } else if (item.fixed > 0) {
+      // 固定補貨量、完全沒盤到：安全優先，叫固定量
+      current = null;
+      suggested = item.fixed;
       baselineDisp = item.fixed;
       safetyDisp   = item.safety;
 
     } else if (item.backupZone) {
       // 備存型：以備存位置（_bk）的盤點量為準計算訂購
-      const bkRaw = counts[id + "_bk"] !== undefined ? Number(counts[id + "_bk"]) : null;
+      const bkRaw = numOrNull_(counts[id + "_bk"]);
       if (bkRaw !== null) {
         current   = bkRaw; // 儲藏室備存點的是採購單位（大箱），不做分裝換算
         suggested = Math.max(0, item.baseline - current);
@@ -394,8 +449,8 @@ function getOrder() {
     } else if (item.zone2) {
       // 並存型：兩位置盤點量加總
       // 分裝品項：兩區都以小單位點料 → 加總後換算大單位
-      const raw1 = counts[id + "_z1"] !== undefined ? Number(counts[id + "_z1"]) : null;
-      const raw2 = counts[id + "_z2"] !== undefined ? Number(counts[id + "_z2"]) : null;
+      const raw1 = numOrNull_(counts[id + "_z1"]);
+      const raw2 = numOrNull_(counts[id + "_z2"]);
       const hasCount = raw1 !== null || raw2 !== null;
       const combined = (raw1 ?? 0) + (raw2 ?? 0);
       const baselineBig = item.isBulk ? Math.floor(item.baseline / item.ratio) : item.baseline;
@@ -409,7 +464,7 @@ function getOrder() {
     } else {
       // 單一位置
       // 分裝品項：以小單位點料 → 換算大單位；baseline/safety 同樣在 Sheets 以小單位填入
-      const rawCount = counts[id] !== undefined ? Number(counts[id]) : null;
+      const rawCount = numOrNull_(counts[id]);
       const baselineBig = item.isBulk ? Math.floor(item.baseline / item.ratio) : item.baseline;
       const safetyBig   = item.isBulk ? Math.floor(item.safety   / item.ratio) : item.safety;
       if (rawCount !== null) {
@@ -423,19 +478,19 @@ function getOrder() {
       safetyDisp   = safetyBig;
     }
 
-    if (suggested > 0 || warning) {
-      orderItems.push({
-        id, name: item.name, unit: item.unit, room: item.room, crossRoomOther: item.crossRoomOther,
-        channel: item.channel, igoName: item.igoName, igoSubName: item.igoSubName,
-        lineTarget: item.lineTarget, suggested, current, warning, note: item.note,
-        isBulk: item.isBulk, bulkUnit: item.bulkUnit, ratio: item.ratio,
-        rawCurrent: item.isBulk && !item.backupZone && counts[id] !== undefined ? Number(counts[id]) : null,
-        baseline: baselineDisp, safety: safetyDisp
-      });
-    }
+    const entry = {
+      id, name: item.name, unit: item.unit, room: item.room, crossRoomOther: item.crossRoomOther,
+      channel: item.channel, igoName: item.igoName, igoSubName: item.igoSubName,
+      lineTarget: item.lineTarget, suggested, current, warning, note: item.note,
+      isBulk: item.isBulk, bulkUnit: item.bulkUnit, ratio: item.ratio,
+      rawCurrent: item.isBulk && !item.backupZone && numOrNull_(counts[id]) !== null ? Number(counts[id]) : null,
+      baseline: baselineDisp, safety: safetyDisp
+    };
+    if (suggested > 0 || warning) orderItems.push(entry);
+    else okItems.push(entry); // 庫存充足（不需叫貨）：只給畫面顯示，不進訂單
   });
 
-  return { ok: true, date: countDate, submittedAt: latestResult.submittedAt || "", items: orderItems };
+  return { ok: true, date: countDate, submittedAt: latestResult.submittedAt || "", items: orderItems, okItems };
 }
 
 // ── POST pending-order ──────────────────────────────────────────
