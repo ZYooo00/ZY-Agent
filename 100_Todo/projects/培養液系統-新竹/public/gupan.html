@@ -1,0 +1,1238 @@
+﻿<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
+<title>培養液管理系統 — 明日估盤</title>
+<link rel="manifest" href="manifest.json">
+<meta name="theme-color" content="#9590D0">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<link rel="stylesheet" href="design.css">
+<script src="https://cdn.tailwindcss.com"></script>
+<script src="tailwind-config.js"></script>
+<link href="https://fonts.googleapis.com/css2?family=Figtree:wght@400;500;600;700&family=Noto+Sans+TC:wght@300;400;500;700&display=swap" rel="stylesheet">
+<script src="design.js" defer></script>
+<!-- Firebase bridge -->
+<script type="module">
+  import { initFirebaseApp, saveGupanSnapshot, saveGupanDraft, getGupanDraft, subscribeGupanDraft, getJinhuoRecords, getDishConfig, getBulkFormulaConfig, getStaffConfig } from './firebase-service.js?v=21';
+  try { await initFirebaseApp(); } catch(e) { console.error('[Firebase] 初始化失敗', e); }
+  window._fb = { saveGupanSnapshot, saveGupanDraft, getGupanDraft, subscribeGupanDraft, getJinhuoRecords, getDishConfig, getBulkFormulaConfig, getStaffConfig };
+  window.__fbDone = true;
+  window.dispatchEvent(new CustomEvent('fb-ready'));
+</script>
+<style>
+  body { -webkit-tap-highlight-color: transparent; }
+
+  /* ── 卡片 margin（gupan 專屬：每張卡片下方 12px）── */
+  .card { margin-bottom: 12px; }
+
+  /* ── 台類輸入格 ── */
+  .tai-input {
+    width:100%; height:48px; text-align:center; font-size:20px; font-weight:600; font-variant-numeric:tabular-nums;
+    border:1.5px solid #E2E8F0; border-radius:10px; background:#F8FAFC; color:#0F172A;
+    outline:none; transition:border-color .15s, background .15s;
+  }
+  .tai-input:focus { border-color:#9590D0; background:#fff; }
+
+  /* ── 盤子輸入格 ── */
+  .dish-input {
+    width:60px; height:40px; text-align:center; font-size:16px; font-weight:500; font-variant-numeric:tabular-nums;
+    border:1.5px solid #E2E8F0; border-radius:8px; background:#F8FAFC; color:#0F172A;
+    outline:none; transition:border-color .15s, background .15s;
+  }
+  .dish-input:focus { border-color:#9590D0; background:#fff; }
+
+  /* 矩陣輸入格 */
+  .matrix-input {
+    width:50px; height:36px; text-align:center; font-size:15px; font-weight:500; font-variant-numeric:tabular-nums;
+    border:1.5px solid #E2E8F0; border-radius:7px; background:#F8FAFC; color:#0F172A;
+    outline:none; transition:border-color .15s;
+  }
+  .matrix-input:focus { border-color:#9590D0; background:#fff; }
+
+  /* 已覆蓋建議值 → 淡黃 */
+  .row-overridden { background:#FFFBEB; }
+  .dish-input.overridden { border-color:#F59E0B; }
+  .matrix-input.overridden { border-color:#F59E0B; }
+
+  /* 建議值標籤 */
+  .suggest-tag { font-size:11px; color:#94A3B8; white-space:nowrap; }
+  .suggest-val { font-weight:600; font-variant-numeric:tabular-nums; }
+
+  /* H5GT / GxTL 儲存格 */
+  .cell-h5gt { background:#F5F0FB; }
+  .cell-gxtl { background:#EEF0FB; }
+
+  /* ── 人員選擇 ── */
+  .staff-select {
+    flex:1; height:44px; border:1.5px solid #E2E8F0; border-radius:10px;
+    background:#F8FAFC; color:#0F172A; font-size:15px; padding:0 10px;
+    outline:none; font-family:'Noto Sans TC',sans-serif;
+    -webkit-appearance:none; appearance:none;
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='8' viewBox='0 0 12 8'%3E%3Cpath d='M1 1l5 5 5-5' stroke='%239590D0' stroke-width='1.5' fill='none' stroke-linecap='round'/%3E%3C/svg%3E");
+    background-repeat:no-repeat; background-position:right 10px center;
+    padding-right:28px;
+  }
+  .staff-select:focus { border-color:#9590D0; }
+
+  /* disabled state */
+  input:disabled, select:disabled { opacity:.55; cursor:not-allowed; }
+  .form-locked .tai-input,
+  .form-locked .dish-input,
+  .form-locked .matrix-input,
+  .form-locked .staff-select { pointer-events:none; opacity:.65; }
+
+  /* ── State Banner ── */
+  .banner { padding:12px 16px; font-size:13.5px; font-weight:500; display:flex; align-items:center; gap:8px; }
+  .banner-blue { background:#EFF6FF; color:#1D4ED8; border-bottom:1px solid #BFDBFE; }
+  .banner-green { background:#F0FDF4; color:#166534; border-bottom:1px solid #BBF7D0; }
+
+  /* ── Demo 狀態切換 ── */
+  .demo-btn { padding:4px 12px; border-radius:20px; font-size:11px; font-weight:500; border:1.5px solid #E2E8F0; color:#64748B; cursor:pointer; white-space:nowrap; }
+  .demo-btn.active { background:#9590D0; color:#fff; border-color:#9590D0; }
+
+  /* ── 自動儲存 ── */
+  .autosave-dot { width:6px; height:6px; border-radius:50%; background:#22C55E; display:inline-block; margin-right:4px; }
+
+  /* ── Oil / HEPES 輸入格 ── */
+  .bulk-field {
+    width:100%; height:44px; text-align:center; font-size:17px; font-weight:500; font-variant-numeric:tabular-nums;
+    border:1.5px solid #E2E8F0; border-radius:10px; background:#F8FAFC; color:#0F172A;
+    outline:none; transition:border-color .15s, background .15s;
+  }
+  .bulk-field:focus { border-color:#9590D0; background:#fff; }
+
+  /* ── 備盤備註 ── */
+  .note-textarea { width:100%; min-height:72px; border:1.5px solid #E2E8F0; border-radius:10px; background:#F8FAFC; padding:10px 12px; font-size:14px; font-family:'Noto Sans TC',sans-serif; resize:none; outline:none; }
+  .note-textarea:focus { border-color:#9590D0; }
+
+  /* ── 鎖定確認卡片 ── */
+  .confirm-info { background:#F0FDF4; border:1px solid #BBF7D0; border-radius:12px; padding:14px 16px; }
+
+  /* ── 長按提示圖示 ── */
+  .hint-icon {
+    display:inline-flex; align-items:center; justify-content:center;
+    width:13px; height:13px; border-radius:50%;
+    border:1.5px solid #94A3B8; color:#94A3B8;
+    font-size:8px; font-weight:700; line-height:1;
+    cursor:pointer; user-select:none;
+    vertical-align:middle; margin-left:3px;
+    flex-shrink:0;
+    position:relative;
+  }
+  /* 擴大觸控感應區（視覺大小不變） */
+  .hint-icon::before {
+    content:''; position:absolute; inset:-8px;
+  }
+  .hint-icon:active { background:#F1F5F9; border-color:#64748B; color:#64748B; }
+
+  /* ── 長按提示浮層 ── */
+  #hint-popup {
+    position:fixed; z-index:9999;
+    background:#1E293B; color:#F8FAFC;
+    font-size:12px; line-height:1.55; border-radius:9px;
+    padding:9px 13px; max-width:230px;
+    box-shadow:0 4px 16px rgba(0,0,0,.28);
+    pointer-events:none; opacity:0;
+    transition:opacity .15s;
+    white-space:pre-wrap;
+  }
+  #hint-popup.visible { opacity:1; }
+
+</style>
+</head>
+
+<body class="bg-slate-50 text-slate-800">
+<script>
+(function(){
+  var h = location.hostname;
+  if(h !== 'stork-embryo-lab.web.app' && h !== 'stork-embryo-lab.firebaseapp.com'){
+    // 時間旅行：在 firebase-service 初始化前 override Date()，與備盤頁共用同一組 localStorage 模擬日期
+    var _sim = localStorage.getItem('test-simulated-date');
+    if(_sim){
+      var _Orig = Date;
+      window.Date = function(){
+        if(!arguments.length) return new _Orig(_sim + 'T00:00:00+08:00');
+        return new (Function.prototype.bind.apply(_Orig, [null].concat(Array.from(arguments))))();
+      };
+      window.Date.now   = function(){ return _Orig.now(); };
+      window.Date.parse = function(){ return _Orig.parse.apply(_Orig, arguments); };
+      window.Date.UTC   = function(){ return _Orig.UTC.apply(_Orig, arguments); };
+      window.Date.prototype = _Orig.prototype;
+    }
+  }
+})();
+</script>
+<!-- ════════════════ MOBILE NAV OVERLAY ════════════════ -->
+<div id="nav-overlay" onclick="closeNav()"></div>
+
+<!-- ════════════════ MOBILE NAV DRAWER ════════════════ -->
+<div id="nav-drawer">
+  <div class="flex items-center justify-between mb-4 px-1">
+    <div class="flex items-center gap-2">
+      <img src="icon-192.png" class="w-7 h-7 rounded-lg" alt="logo">
+      <span class="font-heading font-semibold text-slate-800 text-sm">培養液管理系統</span>
+    </div>
+    <button onclick="closeNav()" class="p-1 rounded-lg text-slate-400 hover:text-slate-600 hover:bg-slate-100">
+      <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"/>
+      </svg>
+    </button>
+  </div>
+  <div class="sidebar-link active">
+    <svg fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 012-2h2a2 2 0 012 2m-6 9l2 2 4-4"/></svg>
+    明日估盤
+  </div>
+  <div class="sidebar-link" onclick="location.href='beipan.html'">
+    <svg fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19.428 15.428a2 2 0 00-1.022-.547l-2.387-.477a6 6 0 00-3.86.517l-.318.158a6 6 0 01-3.86.517L6.05 15.21a2 2 0 00-1.806.547M8 4h8l-1 1v5.172a2 2 0 00.586 1.414l5 5c1.26 1.26.367 3.414-1.415 3.414H4.828c-1.782 0-2.674-2.154-1.414-3.414l5-5A2 2 0 009 10.172V5L8 4z"/></svg>
+    明日備盤
+  </div>
+  <div class="sidebar-link" onclick="location.href='pandian.html'">
+    <svg fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 012-2h2a2 2 0 012 2M9 12h6m-6 4h6"/></svg>
+    盤點管理
+  </div>
+  <div class="sidebar-link" onclick="location.href='order.html'">
+    <svg fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M3 3h2l.4 2M7 13h10l4-8H5.4M7 13L5.4 5M7 13l-2.293 2.293c-.63.63-.184 1.707.707 1.707H17m0 0a2 2 0 100 4 2 2 0 000-4zm-8 2a2 2 0 11-4 0 2 2 0 014 0z"/></svg>
+    訂貨管理
+  </div>
+  <div class="sidebar-link" onclick="location.href='jinhuo.html'">
+    <svg fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M20 7l-8-4-8 4m16 0l-8 4m8-4v10l-8 4m0-10L4 7m8 4v10M4 7v10l8 4"/></svg>
+    進貨記錄
+  </div>
+  <div class="sidebar-link" onclick="location.href='kucun.html'">
+    <svg fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 19v-6a2 2 0 00-2-2H5a2 2 0 00-2 2v6a2 2 0 002 2h2a2 2 0 002-2zm0 0V9a2 2 0 012-2h2a2 2 0 012 2v10m-6 0a2 2 0 002 2h2a2 2 0 002-2m0 0V5a2 2 0 012-2h2a2 2 0 012 2v14a2 2 0 01-2 2h-2a2 2 0 01-2-2z"/></svg>
+    庫存總覽
+  </div>
+  <div class="mt-auto pt-4 border-t border-slate-100">
+    <div class="sidebar-link" onclick="location.href='admin.html'">
+      <svg fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M10.325 4.317c.426-1.756 2.924-1.756 3.35 0a1.724 1.724 0 002.573 1.066c1.543-.94 3.31.826 2.37 2.37a1.724 1.724 0 001.065 2.572c1.756.426 1.756 2.924 0 3.35a1.724 1.724 0 00-1.066 2.573c.94 1.543-.826 3.31-2.37 2.37a1.724 1.724 0 00-2.572 1.065c-.426 1.756-2.924 1.756-3.35 0a1.724 1.724 0 00-2.573-1.066c-1.543.94-3.31-.826-2.37-2.37a1.724 1.724 0 00-1.065-2.572c-1.756-.426-1.756-2.924 0-3.35a1.724 1.724 0 001.066-2.573c-.94-1.543.826-3.31 2.37-2.37.996.608 2.296.07 2.572-1.065z"/><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 12a3 3 0 11-6 0 3 3 0 016 0z"/></svg>
+      後台設定
+    </div>
+  </div>
+</div>
+
+<!-- ════════════════ DESKTOP ASIDE ════════════════ -->
+<aside class="hidden md:flex fixed left-0 top-14 bottom-0 w-52 flex-col border-r border-slate-200 bg-white z-20 overflow-y-auto px-3 py-4 gap-1">
+  <div class="sidebar-link active">
+    <svg fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 012-2h2a2 2 0 012 2m-6 9l2 2 4-4"/></svg>
+    明日估盤
+  </div>
+  <div class="sidebar-link" onclick="location.href='beipan.html'">
+    <svg fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19.428 15.428a2 2 0 00-1.022-.547l-2.387-.477a6 6 0 00-3.86.517l-.318.158a6 6 0 01-3.86.517L6.05 15.21a2 2 0 00-1.806.547M8 4h8l-1 1v5.172a2 2 0 00.586 1.414l5 5c1.26 1.26.367 3.414-1.415 3.414H4.828c-1.782 0-2.674-2.154-1.414-3.414l5-5A2 2 0 009 10.172V5L8 4z"/></svg>
+    明日備盤
+  </div>
+  <div class="sidebar-link" onclick="location.href='pandian.html'">
+    <svg fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 012-2h2a2 2 0 012 2M9 12h6m-6 4h6"/></svg>
+    盤點管理
+  </div>
+  <div class="sidebar-link" onclick="location.href='order.html'">
+    <svg fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M3 3h2l.4 2M7 13h10l4-8H5.4M7 13L5.4 5M7 13l-2.293 2.293c-.63.63-.184 1.707.707 1.707H17m0 0a2 2 0 100 4 2 2 0 000-4zm-8 2a2 2 0 11-4 0 2 2 0 014 0z"/></svg>
+    訂貨管理
+  </div>
+  <div class="sidebar-link" onclick="location.href='jinhuo.html'">
+    <svg fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M20 7l-8-4-8 4m16 0l-8 4m8-4v10l-8 4m0-10L4 7m8 4v10M4 7v10l8 4"/></svg>
+    進貨記錄
+  </div>
+  <div class="sidebar-link" onclick="location.href='kucun.html'">
+    <svg fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 19v-6a2 2 0 00-2-2H5a2 2 0 00-2 2v6a2 2 0 002 2h2a2 2 0 002-2zm0 0V9a2 2 0 012-2h2a2 2 0 012 2v10m-6 0a2 2 0 002 2h2a2 2 0 002-2m0 0V5a2 2 0 012-2h2a2 2 0 012 2v14a2 2 0 01-2 2h-2a2 2 0 01-2-2z"/></svg>
+    庫存總覽
+  </div>
+  <div class="mt-auto pt-3 border-t border-slate-100">
+    <div class="sidebar-link" onclick="location.href='admin.html'">
+      <svg fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M10.325 4.317c.426-1.756 2.924-1.756 3.35 0a1.724 1.724 0 002.573 1.066c1.543-.94 3.31.826 2.37 2.37a1.724 1.724 0 001.065 2.572c1.756.426 1.756 2.924 0 3.35a1.724 1.724 0 00-1.066 2.573c.94 1.543-.826 3.31-2.37 2.37a1.724 1.724 0 00-2.572 1.065c-.426 1.756-2.924 1.756-3.35 0a1.724 1.724 0 00-2.573-1.066c-1.543.94-3.31-.826-2.37-2.37a1.724 1.724 0 00-1.065-2.572c-1.756-.426-1.756-2.924 0-3.35a1.724 1.724 0 001.066-2.573c-.94-1.543.826-3.31 2.37-2.37.996.608 2.296.07 2.572-1.065z"/><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 12a3 3 0 11-6 0 3 3 0 016 0z"/></svg>
+      後台設定
+    </div>
+  </div>
+</aside>
+
+<!-- ════════════════ HEADER ════════════════ -->
+<header id="app-header" class="fixed top-0 left-0 right-0 h-14 bg-white border-b border-slate-200 flex items-center justify-between px-4 z-30 shadow-sm">
+  <div class="flex items-center gap-3">
+    <button class="md:hidden w-9 h-9 flex items-center justify-center rounded-lg hover:bg-slate-100 text-slate-500 transition-colors" onclick="openNav()">
+      <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 6h16M4 12h16M4 18h16"/>
+      </svg>
+    </button>
+    <img src="icon-192.png" class="w-7 h-7 rounded-lg flex-shrink-0" alt="logo">
+    <span class="font-heading font-semibold text-slate-800 text-base">培養液管理系統</span>
+  </div>
+  <div class="flex items-center gap-3">
+    <span class="text-sm text-slate-500 tabular hidden md:block" id="today-display"></span>
+    <span id="fetch-time-badge" class="hidden items-center gap-1 text-xs text-slate-400 md:flex"></span>
+    <span id="autosave-badge" class="flex items-center gap-1 text-xs text-slate-400 tabular">
+      <span class="autosave-dot"></span><span id="autosave-label">--</span>
+    </span>
+    <div class="w-8 h-8 rounded-full bg-primary-light flex items-center justify-center text-xs font-bold text-primary-dark">ZY</div>
+  </div>
+</header>
+
+<div class="flex flex-col min-h-screen pt-14">
+
+  <div class="flex flex-1">
+
+  <!-- ════════════════ MAIN ════════════════ -->
+  <main class="flex-1 md:ml-52 px-4 md:px-6 py-5 pb-28 md:pb-8">
+
+  <!-- ── Demo 狀態切換（開發用，隱藏）── -->
+  <div id="dev-demo-controls" class="hidden flex gap-2 py-1 overflow-x-auto mb-3" style="display: none !important;">
+
+    <span class="text-xs text-slate-400 whitespace-nowrap self-center">預覽狀態：</span>
+    <button class="demo-btn active" onclick="switchState('A')">A 輸入中</button>
+    <button class="demo-btn" onclick="switchState('B')">B 等待核對</button>
+    <button class="demo-btn" onclick="switchState('C')">C 已確認</button>
+  </div>
+
+  <!-- ════════════════ STATE BANNER ════════════════ -->
+  <div id="banner-b" class="banner banner-blue hidden" style="position:sticky; top:56px; z-index:20;">
+    <svg class="w-4 h-4 flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+      <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z"/>
+    </svg>
+    等待核對人確認
+  </div>
+  <div id="banner-qc" class="banner banner-amber hidden" style="position:sticky; top:56px; z-index:21;">
+    <svg class="w-4 h-4 flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+      <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 9v2m0 4h.01M10.29 3.86L1.82 18a2 2 0 001.71 3h16.94a2 2 0 001.71-3L13.71 3.86a2 2 0 00-3.42 0z"/>
+    </svg>
+    <span id="banner-qc-text">⚠️ 有新批號待 QC，請多估一盤 TE 盤</span>
+  </div>
+  <div id="banner-c" class="banner banner-green hidden" style="position:sticky; top:56px; z-index:20;">
+    <svg class="w-4 h-4 flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+      <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z"/>
+    </svg>
+    <span>估盤已確認鎖定 — <span id="confirm-info-text">胚胎師乙 核對，14:38</span></span>
+  </div>
+
+  <!-- ════ Page Title ════ -->
+  <div class="flex items-start justify-between mb-6">
+    <div>
+      <h1 class="heading text-2xl font-bold text-slate-800 flex items-center gap-2">
+        <svg class="w-5 h-5 text-slate-400" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 012-2h2a2 2 0 012 2m-6 9l2 2 4-4"/></svg>
+        明日估盤
+        <span id="tomorrow-date-label" class="text-sm font-normal text-slate-400"></span>
+      </h1>
+      <p class="text-sm text-slate-500 mt-1">輸入明日手術案例數，自動估算各培養液耗用量</p>
+    </div>
+    <div class="flex items-center gap-2" id="header-action-area">
+      <button onclick="resetToday()" class="btn-secondary text-xs px-3 py-1.5" title="清除今日暫存，回到 State A">↺ 重置今日</button>
+    </div>
+  </div>
+
+  <!-- ════ PAGE: 明日估盤 ════ -->
+  <div id="page-gupan">
+
+    <!-- ① 人員選擇 -->
+    <div class="card">
+      <div class="card-title">人員選擇</div>
+      <div class="flex gap-3">
+        <div class="flex-1">
+          <div class="text-xs text-slate-400 mb-1.5">估盤人</div>
+          <select class="staff-select" id="staff-a">
+            <option value="">（選擇）</option>
+          </select>
+        </div>
+        <div class="flex-1 hidden" id="staff-b-wrapper">
+          <div class="text-xs text-slate-400 mb-1.5">核對人</div>
+          <select class="staff-select" id="staff-b">
+            <option value="">（選擇）</option>
+          </select>
+        </div>
+      </div>
+    </div>
+
+    <!-- ② 台類台數 -->
+    <div class="card">
+      <div class="card-title">今日台數</div>
+      <div id="tai-grid" class="grid grid-cols-2 gap-3"></div>
+    </div>
+
+    <!-- ③ GIVF 盤子 -->
+    <div class="card">
+      <div class="card-title">Gx-IVF 盤子</div>
+      <table class="w-full" id="givf-table">
+        <thead>
+          <tr class="border-b border-slate-100">
+            <th class="text-left text-xs text-slate-400 font-medium pb-2" style="width:90px">盤子</th>
+            <th class="text-center text-xs text-slate-400 font-medium pb-2" style="width:56px">建議</th>
+            <th class="text-center text-xs text-slate-400 font-medium pb-2" style="width:68px">實際</th>
+            <th class="text-left text-xs text-slate-400 font-medium pb-2 pl-1"></th>
+          </tr>
+        </thead>
+        <tbody id="givf-tbody"></tbody>
+      </table>
+    </div>
+
+    <!-- ④ 胚胎矩陣 -->
+    <div class="card">
+      <div class="card-title">胚胎培養液</div>
+      <div class="overflow-x-auto -mx-1">
+        <table class="w-full min-w-0" id="matrix-table" style="border-spacing:0 2px; border-collapse:separate;">
+          <thead>
+            <tr>
+              <th class="text-left text-xs text-slate-400 font-medium pb-2" style="min-width:76px; padding-left:4px">盤子</th>
+              <th class="cell-h5gt text-center text-xs font-semibold pb-2 rounded-t-lg" style="min-width:96px; color:#7A75BB; padding:6px 4px;">H5GT</th>
+              <th style="width:8px"></th>
+              <th class="cell-gxtl text-center text-xs font-semibold pb-2 rounded-t-lg" style="min-width:96px; color:#1D4ED8; padding:6px 4px;">GxTL</th>
+            </tr>
+          </thead>
+          <tbody id="matrix-tbody"></tbody>
+        </table>
+      </div>
+    </div>
+
+    <!-- ⑤ 油 -->
+    <div class="card">
+      <div class="card-title">油</div>
+      <div class="grid grid-cols-2 gap-x-4 gap-y-3 mb-4">
+        <div>
+          <div class="text-xs text-slate-500 mb-1.5">總受精數
+            <span class="text-slate-300 ml-0.5">sona+解卵</span>
+          </div>
+          <input type="number" class="bulk-field" id="oil-szu" placeholder="0" min="0" oninput="calcOil()">
+        </div>
+        <div>
+          <div class="text-xs text-slate-500 mb-1.5">STD 幾台</div>
+          <input type="number" class="bulk-field" id="oil-std" placeholder="0" min="0" oninput="calcOil()">
+        </div>
+        <div>
+          <div class="text-xs text-slate-500 mb-1.5">Spindle 幾盤
+            <span class="suggest-tag ml-1">建議 <span id="oil-spindle-sug" class="suggest-val text-primary-dark">—</span></span>
+          </div>
+          <input type="number" class="bulk-field" id="oil-spindle" placeholder="0" min="0" oninput="calcOil()">
+        </div>
+        <div>
+          <div class="text-xs text-slate-500 mb-1.5">Biopsy 操作盤 幾盤</div>
+          <input type="number" class="bulk-field" id="oil-bx" placeholder="0" min="0" oninput="calcOil()">
+        </div>
+      </div>
+      <div class="bg-slate-50 rounded-2xl px-4 py-3 flex items-center justify-between">
+        <span class="text-sm text-slate-400">預計需要分裝</span>
+        <div class="flex items-baseline gap-1.5">
+          <span class="text-4xl font-bold tabular" style="color:#9590D0;" id="oil-result">—</span>
+          <span class="text-base text-slate-500">罐</span>
+        </div>
+      </div>
+    </div>
+
+    <!-- ⑥ HEPES -->
+    <div class="card">
+      <div class="card-title">HEPES</div>
+      <div class="grid grid-cols-2 gap-x-4 gap-y-3 mb-4">
+        <div>
+          <div class="text-xs text-slate-500 mb-1.5">≤5 幾台</div>
+          <input type="number" class="bulk-field" id="he-lt5" placeholder="0" min="0" oninput="calcHepes()">
+        </div>
+        <div>
+          <div class="text-xs text-slate-500 mb-1.5">6-9 幾台</div>
+          <input type="number" class="bulk-field" id="he-69" placeholder="0" min="0" oninput="calcHepes()">
+        </div>
+        <div>
+          <div class="text-xs text-slate-500 mb-1.5">≥10 幾台</div>
+          <input type="number" class="bulk-field" id="he-ge10" placeholder="0" min="0" oninput="calcHepes()">
+        </div>
+        <div>
+          <div class="text-xs text-slate-500 mb-1.5">梁+金 幾台</div>
+          <input type="number" class="bulk-field" id="he-ljk" placeholder="0" min="0" oninput="calcHepes()">
+        </div>
+      </div>
+      <div class="bg-slate-50 rounded-2xl px-4 py-3 flex items-center justify-between">
+        <span class="text-sm text-slate-400">預計需要分裝</span>
+        <div class="flex items-baseline gap-1.5">
+          <span class="text-4xl font-bold tabular" style="color:#9590D0;" id="he-result">8</span>
+          <span class="text-base text-slate-500">罐</span>
+        </div>
+      </div>
+    </div>
+
+    <!-- ⑦ 備盤備註 -->
+    <div class="card">
+      <div class="card-title">備盤備註（選填）</div>
+      <textarea class="note-textarea" id="gupan-note" placeholder="特殊情況、練習盤等..."></textarea>
+    </div>
+
+    <!-- ⑧ 確認卡片（State C 顯示）-->
+    <div id="confirm-card" class="confirm-info mb-3 hidden">
+      <div class="flex items-center gap-2 text-green-700">
+        <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+          <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z"/>
+        </svg>
+        <span class="font-semibold text-sm">估盤已核對確認</span>
+      </div>
+      <div class="mt-2 text-xs text-green-600 space-y-0.5">
+        <div>估盤人：<span id="confirm-staff-a" class="font-medium">—</span></div>
+        <div>核對人：<span id="confirm-staff-b" class="font-medium">—</span></div>
+        <div>確認時間：<span id="confirm-time-display" class="font-medium tabular">—</span></div>
+      </div>
+    </div>
+
+    <!-- ⑨ 操作按鈕 -->
+    <div id="btn-area" class="pb-2">
+      <!-- State A: 送出 -->
+      <div id="btn-a">
+        <button class="btn-primary" onclick="submitGupan()">送出估盤</button>
+      </div>
+      <!-- State B: 核對確認 + 返回修改 -->
+      <div id="btn-b" class="hidden space-y-2">
+        <button class="btn-confirm" onclick="confirmGupan()">核對確認</button>
+        <button class="btn-secondary" onclick="switchState('A')">返回修改</button>
+      </div>
+      <!-- State C: 鎖定（無按鈕） -->
+      <div id="btn-c" class="hidden text-center text-sm text-slate-400 py-2">
+        <svg class="w-4 h-4 inline mr-1" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+          <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 15v2m-6 4h12a2 2 0 002-2v-6a2 2 0 00-2-2H6a2 2 0 00-2 2v6a2 2 0 002 2zm10-10V7a4 4 0 00-8 0v4h8z"/>
+        </svg>
+        估盤已鎖定，備盤頁可開始作業
+      </div>
+    </div>
+
+  </div><!-- /page-gupan -->
+
+</main>
+  </div><!-- /flex flex-1 -->
+</div><!-- /flex flex-col min-h-screen pt-14 -->
+
+<!-- ════════════════ SCRIPT ════════════════ -->
+<script src="shared.js?v=24"></script>
+<script>
+
+// ── 測試開發面板（讓 shared.js 注入日期選擇器）──
+window.runDevReset = async function() {
+  if (!confirm('【測試專用】確定要清除今日估盤草稿嗎？')) return;
+  localStorage.removeItem('gupan-draft');
+  localStorage.removeItem('gupan-confirmed');
+  // 只清本機還不夠——Firestore 上的雲端草稿沒清掉的話，重新整理後 loadFromCloud() 會把舊資料整包拉回來
+  try { await window._fb?.saveGupanDraft?.(todayStr(), { date: todayStr(), _cleared: true }); } catch(e) {}
+  location.reload();
+};
+window.runNuclearWipe = async function() {
+  if (!confirm('💥 終極清理：將清除今日估盤所有暫存，確定？')) return;
+  ['gupan-draft','gupan-confirmed'].forEach(k => localStorage.removeItem(k));
+  try { await window._fb?.saveGupanDraft?.(todayStr(), { date: todayStr(), _cleared: true }); } catch(e) {}
+  location.reload();
+};
+window.dispatchEvent(new CustomEvent('devpanel-ready'));
+
+// ── 資料：台類輸入欄位 ──
+const taiFields = [
+  { id: 'opu', label: 'OPU' },
+  { id: 'te',  label: 'TE'  },
+  { id: 'szu', label: '受精' },
+  { id: 'fbt', label: 'FBT' },
+  { id: 'bt',  label: 'BT'  },
+  { id: 'tbx', label: 'TBx' },
+];
+
+// ── 資料：GIVF 盤子（程式內建預設，Firestore dish_config 讀不到時的 fallback）──
+const DEFAULT_GIVF_DISHES = [
+  { key:'opu',     name:'OPU',      unit:'盤', suggest: t => t.opu },
+  { key:'de',      name:'De',       unit:'盤', suggest: t => t.opu },
+  { key:'spindle', name:'Spindle',  unit:'盤', suggest: t => t.opu },
+  { key:'te',      name:'TE',       unit:'盤', suggest: t => t.te  },
+  { key:'aoa_ci',  name:'AOA 弘優', unit:'盤', suggest: t => 0 },
+  { key:'aoa508',  name:'AOA 508',  unit:'盤', suggest: t => 0 },
+  { key:'coc',     name:'COC',      unit:'盤', suggest: t => 0 },
+  { key:'sperm',   name:'精蟲',     unit:'台',  suggest: t => t.szu },
+  { key:'givf_ph', name:'Gx-IVF pH', unit:'盤', suggest: t => 0, manual: true },
+  { key:'givf_x',  name:'多配',     unit:'mL', suggest: t => 2, note:'評估受精與 STD 台數' },
+];
+
+// ── 資料：胚胎矩陣（程式內建預設）──
+// 這份保底陣列的品項/順序需跟 beipan.html 的 DEFAULT_MATRIX_DISHES 保持一致，避免兩頁同時連不上 dish_config 時矩陣列數對不上
+const DEFAULT_MATRIX_DISHES = [
+  { key:'geri_szu', name:'Geri-受精', tooltip:'先以每個受精客戶皆為雙線培養建議', h5: t => t.szu, gx: t => t.szu },
+  { key:'d0',       name:'D0',        tooltip:'Geri 空位不夠時選備', h5: t => 0, gx: t => 0 },
+  { key:'bx',       name:'Bx Keep',   tooltip:'不 PGS 者 ≥5# 要備', h5: t => t.tbx, gx: t => 0 },
+  { key:'tb',       name:'TB',        h5: t => t.fbt + t.tbx, gx: t => 0 },
+  { key:'glue',     name:'Glue',      h5: t => t.fbt + t.bt, gx: t => 0 },
+  { key:'geri_fbt', name:'Geri-FBT',  h5: t => t.fbt, gx: t => 0     },
+  { key:'ph',       name:'pH 盤',     h5: t => 0,     gx: t => 0,     manual: true },
+  { key:'multi',    name:'多配',      h5: t => 2,     gx: t => 2,     isMl: true  },
+];
+
+// dish_config 只存盤子的「身份資料」（key/名稱/單位/manual 等），估盤建議公式仍是程式碼
+// 後台若新增一個程式碼裡沒有對應公式的新盤子，預設 suggest 恆為 0（等同純手動輸入）
+let givfDishes = DEFAULT_GIVF_DISHES;
+let matrixDishes = DEFAULT_MATRIX_DISHES;
+
+async function resolveDishLists() {
+  try {
+    const rows = await window._fb?.getDishConfig?.();
+    if (!rows || !rows.length) return; // 空集合／讀取失敗：維持程式內建預設
+    const givfRows = rows.filter(r => r.category === 'givf' && r.active !== false);
+    const matrixRows = rows.filter(r => r.category === 'matrix' && r.active !== false);
+    if (givfRows.length) {
+      givfDishes = givfRows.map(r => {
+        const def = DEFAULT_GIVF_DISHES.find(d => d.key === r.id);
+        // 優先用後臺設定的公式係數（data-driven），沒有才退回程式內建的公式函式
+        const suggest = r.formula ? (t => evalFormula(r.formula, t)) : (def?.suggest || (() => 0));
+        return { key: r.id, name: r.name, unit: r.unit, note: r.note || undefined,
+                 manual: !!r.manual, suggest };
+      });
+    }
+    if (matrixRows.length) {
+      matrixDishes = matrixRows.map(r => {
+        const def = DEFAULT_MATRIX_DISHES.find(d => d.key === r.id);
+        const h5 = r.h5Formula ? (t => evalFormula(r.h5Formula, t)) : (def?.h5 || (() => 0));
+        const gx = r.gxFormula ? (t => evalFormula(r.gxFormula, t)) : (def?.gx || (() => 0));
+        return { key: r.id, name: r.name, tooltip: r.tooltip || undefined, isMl: r.unit === 'mL',
+                 manual: !!r.manual, h5, gx };
+      });
+    }
+  } catch (e) {
+    console.warn('[resolveDishLists] 讀取 dish_config 失敗，使用程式內建預設', e);
+  }
+}
+
+// ── 填充人員選單（先用 shared.js 內建預設立即渲染，Firebase ready 後嘗試改用 staff_config）──
+let EFFECTIVE_STAFF_LIST = (typeof STAFF_LIST !== 'undefined' ? STAFF_LIST : []);
+function renderStaffOptions() {
+  const opts = EFFECTIVE_STAFF_LIST.map(n => `<option>${n}</option>`).join('');
+  ['staff-a','staff-b'].forEach(id => {
+    const el = document.getElementById(id);
+    if (el) {
+      const prev = el.value;
+      el.innerHTML = '<option value="">（選擇）</option>' + opts;
+      if (prev && EFFECTIVE_STAFF_LIST.includes(prev)) el.value = prev;
+    }
+  });
+}
+renderStaffOptions();
+
+async function resolveStaffList() {
+  try {
+    const rows = await window._fb?.getStaffConfig?.();
+    if (!rows || !rows.length) return; // 讀不到／空集合：維持 shared.js 內建預設
+    EFFECTIVE_STAFF_LIST = rows.filter(r => r.active !== false)
+      .sort((a, b) => (a.sortOrder ?? 0) - (b.sortOrder ?? 0))
+      .map(r => r.name);
+    renderStaffOptions();
+  } catch (e) {
+    console.warn('[resolveStaffList] 讀取 staff_config 失敗，使用程式內建預設', e);
+  }
+}
+
+// ── 全局狀態 ──
+let currentState = 'A';
+let taiVals = { opu:0, te:0, szu:0, fbt:0, bt:0, tbx:0 };
+
+// ── 日期初始化 ──
+(function initDate() {
+  const now = new Date();
+  const days = ['日','一','二','三','四','五','六'];
+  const d = `${now.getFullYear()}/${String(now.getMonth()+1).padStart(2,'0')}/${String(now.getDate()).padStart(2,'0')} (${days[now.getDay()]})`;
+  const todayEl = document.getElementById('today-display');
+  if (todayEl) todayEl.textContent = d;
+  const tm = new Date(); tm.setDate(tm.getDate() + 1);
+  const tmLabel = document.getElementById('tomorrow-date-label');
+  if (tmLabel) tmLabel.textContent = `${tm.getMonth()+1}/${tm.getDate()}（${days[tm.getDay()]}）`;
+})();
+
+// ══════════════════════════════════════════
+// BUILD: 台類台數輸入格
+// ══════════════════════════════════════════
+function buildTaiGrid() {
+  const grid = document.getElementById('tai-grid');
+  grid.innerHTML = taiFields.map(f => `
+    <div>
+      <div class="text-xs text-slate-500 mb-1.5 font-medium text-center">${f.label}</div>
+      <input type="number" class="tai-input" id="tai-${f.id}" min="0" max="30"
+        placeholder="0" oninput="onTaiChange('${f.id}', this.value)">
+    </div>
+  `).join('');
+  document.getElementById('tai-grid').style.gridTemplateColumns = 'repeat(3, 1fr)';
+}
+
+function onTaiChange(id, val) {
+  taiVals[id] = parseInt(val) || 0;
+  updateAllSuggestions();
+}
+
+// ══════════════════════════════════════════
+// BUILD: GIVF 表格
+// ══════════════════════════════════════════
+function buildGivfTable() {
+  const tbody = document.getElementById('givf-tbody');
+  tbody.innerHTML = givfDishes.map(d => {
+    const sug = Math.max(0, d.suggest(taiVals));
+    const sugDisplay = d.unit === 'mL' ? sug.toFixed(1) : sug;
+    const tagTxt = d.manual ? '—（確認交班）' : sugDisplay;
+    const noteHtml = d.note ? `<span class="text-slate-300 text-xs ml-1">/ ${d.note}</span>` : '';
+    return `
+    <tr id="givf-row-${d.key}" class="border-b border-slate-50 last:border-0">
+      <td class="py-2.5 text-sm text-slate-700 font-medium pr-2" style="width:90px">
+        ${d.name}
+      </td>
+      <td class="py-2.5 text-center" style="width:56px">
+        <span class="suggest-tag">
+          <span id="givf-sug-${d.key}" class="suggest-val">${tagTxt}</span>
+          ${d.unit && !d.manual ? `<span class="text-slate-300"> ${d.unit}</span>` : ''}
+        </span>
+      </td>
+      <td class="py-2.5 text-center" style="width:68px">
+        <input type="number" class="dish-input" id="givf-in-${d.key}"
+          placeholder="—" min="0" step="${d.unit === 'mL' ? '0.1' : '1'}"
+          oninput="checkGivfDiff('${d.key}', this)">
+      </td>
+      <td class="py-2.5 pl-1 text-xs text-slate-400 whitespace-nowrap">
+        ${d.unit}${noteHtml}
+      </td>
+    </tr>`;
+  }).join('');
+}
+
+function checkGivfDiff(key, input) {
+  const row = document.getElementById(`givf-row-${key}`);
+  const dish = givfDishes.find(d => d.key === key);
+  const sug = dish.suggest(taiVals);
+  const val = parseFloat(input.value);
+  const isDiff = !isNaN(val) && val !== sug;
+  row.classList.toggle('row-overridden', isDiff);
+  input.classList.toggle('overridden', isDiff);
+}
+
+// 清空所有輸入格時要一併清掉「與建議值不同」的高亮標記，否則畫面會殘留舊的黃色提示
+function clearAllDiffHighlights() {
+  document.querySelectorAll('#page-gupan .row-overridden').forEach(el => el.classList.remove('row-overridden'));
+  document.querySelectorAll('#page-gupan .overridden').forEach(el => el.classList.remove('overridden'));
+}
+
+// ══════════════════════════════════════════
+// BUILD: 胚胎矩陣表格
+// ══════════════════════════════════════════
+function buildMatrixTable() {
+  const tbody = document.getElementById('matrix-tbody');
+  tbody.innerHTML = matrixDishes.map(d => {
+    const sh5 = d.h5(taiVals);
+    const sgx = d.gx(taiVals);
+    const fmtSug = (v, isMl) => isMl ? v.toFixed(1) : v;
+
+    const h5SugTxt = d.key === 'bx' ? '明日D5' : d.key === 'ph' ? '確認交班' : d.manual ? '—' : fmtSug(sh5, d.isMl);
+    const gxSugTxt = d.key === 'bx' ? '明日D5' : d.key === 'ph' ? '確認交班' : d.manual ? '—' : fmtSug(sgx, d.isMl);
+    const step = d.isMl ? '0.1' : '1';
+
+    return `
+    <tr id="mx-row-${d.key}" class="mb-1">
+      <td class="py-2 text-sm text-slate-700 font-medium" style="min-width:76px; padding-left:4px">
+        <span style="display:inline-flex;align-items:center;gap:0">${d.name}${d.tooltip ? `<span class="hint-icon" data-hint="${d.tooltip}">!</span>` : ''}</span>
+      </td>
+      <td class="cell-h5gt py-2 px-2 text-center" style="min-width:96px">
+        <div class="suggest-tag text-slate-400 mb-1">
+          <span id="mx-sug-h5-${d.key}">${h5SugTxt}</span>${d.isMl && !d.manual ? ' mL' : ''}
+        </div>
+        <input type="number" class="matrix-input" id="mx-in-h5-${d.key}"
+          placeholder="—" min="0" step="${step}"
+          oninput="checkMatrixDiff('${d.key}','h5',this)">
+      </td>
+      <td style="width:6px"></td>
+      <td class="cell-gxtl py-2 px-2 text-center" style="min-width:96px">
+        <div class="suggest-tag text-slate-400 mb-1">
+          <span id="mx-sug-gx-${d.key}">${gxSugTxt}</span>${d.isMl && !d.manual ? ' mL' : ''}
+        </div>
+        <input type="number" class="matrix-input" id="mx-in-gx-${d.key}"
+          placeholder="—" min="0" step="${step}"
+          oninput="checkMatrixDiff('${d.key}','gx',this)">
+      </td>
+    </tr>`;
+  }).join('');
+}
+
+function checkMatrixDiff(key, side, input) {
+  const dish = matrixDishes.find(d => d.key === key);
+  const sug = side === 'h5' ? dish.h5(taiVals) : dish.gx(taiVals);
+  const val = parseFloat(input.value);
+  input.classList.toggle('overridden', !isNaN(val) && val !== sug);
+}
+
+// ══════════════════════════════════════════
+// UPDATE: 建議值即時更新
+// ══════════════════════════════════════════
+function updateAllSuggestions() {
+  givfDishes.forEach(d => {
+    const el = document.getElementById(`givf-sug-${d.key}`);
+    if (!el || d.manual) return;
+    const sug = Math.max(0, d.suggest(taiVals));
+    el.textContent = d.unit === 'mL' ? sug.toFixed(1) : sug;
+    const input = document.getElementById(`givf-in-${d.key}`);
+    if (input && input.value !== '') checkGivfDiff(d.key, input);
+  });
+
+  matrixDishes.forEach(d => {
+    if (d.manual) return;
+    const sh5 = Math.max(0, d.h5(taiVals));
+    const sgx = Math.max(0, d.gx(taiVals));
+    const fmt = v => d.isMl ? v.toFixed(1) : v;
+
+    const elH5 = document.getElementById(`mx-sug-h5-${d.key}`);
+    const elGx = document.getElementById(`mx-sug-gx-${d.key}`);
+    if (elH5) elH5.textContent = fmt(sh5);
+    if (elGx) elGx.textContent = fmt(sgx);
+
+    const inH5 = document.getElementById(`mx-in-h5-${d.key}`);
+    const inGx = document.getElementById(`mx-in-gx-${d.key}`);
+    if (inH5 && inH5.value !== '') checkMatrixDiff(d.key, 'h5', inH5);
+    if (inGx && inGx.value !== '') checkMatrixDiff(d.key, 'gx', inGx);
+  });
+
+  const spindleSug = document.getElementById('oil-spindle-sug');
+  if (spindleSug) spindleSug.textContent = taiVals.opu || '—';
+}
+
+// dish_config／reagent_formula_config 同一套 fallback 精神：讀不到 bulk_formula_config 就用這組內建預設，公式結構仍在程式碼裡
+// DEFAULT_OIL_FORMULA／DEFAULT_HEPES_FORMULA 已搬到 shared.js 集中管理（admin.html 也讀同一份）
+let OIL_FORMULA = DEFAULT_OIL_FORMULA;
+let HEPES_FORMULA = DEFAULT_HEPES_FORMULA;
+
+async function resolveBulkFormulas() {
+  try {
+    const rows = await window._fb?.getBulkFormulaConfig?.();
+    if (!rows || !rows.length) return;
+    const oil = rows.find(r => r.id === 'oil');
+    const hepes = rows.find(r => r.id === 'hepes');
+    if (oil) OIL_FORMULA = { ...DEFAULT_OIL_FORMULA, ...oil };
+    if (hepes) HEPES_FORMULA = { ...DEFAULT_HEPES_FORMULA, ...hepes };
+  } catch (e) {
+    console.warn('[resolveBulkFormulas] 讀取 bulk_formula_config 失敗，使用程式內建預設', e);
+  }
+}
+
+// ══════════════════════════════════════════
+// CALC: 油
+// ══════════════════════════════════════════
+function calcOil() {
+  const szu     = parseFloat(document.getElementById('oil-szu').value)     || 0;
+  const std     = parseFloat(document.getElementById('oil-std').value)     || 0;
+  const spindle = parseFloat(document.getElementById('oil-spindle').value) || 0;
+  const bx      = parseFloat(document.getElementById('oil-bx').value)      || 0;
+  const f = OIL_FORMULA;
+  const mlTotal = (szu / f.szuDenom) * f.szuCoef + spindle * f.spCoef + bx * f.bxCoef + std * f.stdCoef;
+  const result = Math.ceil(mlTotal / f.perCanDivisor) + f.baseAddCans;
+  const el = document.getElementById('oil-result');
+  el.textContent = (szu || std || spindle || bx) ? result : '—';
+}
+
+// ══════════════════════════════════════════
+// CALC: HEPES
+// ══════════════════════════════════════════
+function calcHepes() {
+  const lt5  = parseFloat(document.getElementById('he-lt5').value)  || 0;
+  const s69  = parseFloat(document.getElementById('he-69').value)   || 0;
+  const ge10 = parseFloat(document.getElementById('he-ge10').value) || 0;
+  const ljk  = parseFloat(document.getElementById('he-ljk').value)  || 0;
+  const hf = HEPES_FORMULA;
+  const raw = lt5 * hf.lt5Coef + s69 * hf.s69Coef + ge10 * hf.ge10Coef + ljk * hf.ljkCoef + hf.baseAdd;
+  const result = Math.max(hf.minCans, Math.ceil(raw));
+  document.getElementById('he-result').textContent = result;
+}
+
+// ══════════════════════════════════════════
+// 草稿自動儲存（localStorage 即時 + Firebase debounce 2s）
+// ══════════════════════════════════════════
+const STORAGE_KEY = 'gupan-draft';
+let _draftDebounceTimer = null;
+
+function todayStr() {
+  const d = new Date();
+  return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`;
+}
+
+function buildDraftPayload() {
+  const fields = {};
+  document.querySelectorAll('#page-gupan input, #page-gupan select, #page-gupan textarea').forEach(el => {
+    if (el.id) fields[el.id] = el.value;
+  });
+  return {
+    date: todayStr(),
+    state: currentState,
+    taiVals: { ...taiVals },
+    fields,
+    confirm: {
+      staffA:   document.getElementById('confirm-staff-a')?.textContent,
+      staffB:   document.getElementById('confirm-staff-b')?.textContent,
+      timeDisp: document.getElementById('confirm-time-display')?.textContent,
+      infoText: document.getElementById('confirm-info-text')?.textContent,
+    }
+  };
+}
+
+let isInitializing = true;
+let isLocalSaving = false;
+let _draftUnsubscribe = null;
+
+function hhmm(date) {
+  return `${String(date.getHours()).padStart(2,'0')}:${String(date.getMinutes()).padStart(2,'0')}`;
+}
+function setAutosaveBadge(text) {
+  const el = document.getElementById('autosave-label');
+  if (el) el.textContent = text;
+}
+function setFetchBadge(text) {
+  const badge = document.getElementById('fetch-time-badge');
+  if (!badge) return;
+  badge.innerHTML = `<span class="w-1.5 h-1.5 rounded-full bg-green-500 inline-block flex-shrink-0"></span>${text}`;
+  badge.classList.remove('hidden');
+  badge.style.display = 'flex';
+}
+
+function saveToStorage() {
+  if (isInitializing) return;
+  const data = buildDraftPayload();
+  try { localStorage.setItem(STORAGE_KEY, JSON.stringify(data)); } catch(e) {}
+  // debounce 2 秒後才寫 Firebase
+  clearTimeout(_draftDebounceTimer);
+  _draftDebounceTimer = setTimeout(async () => {
+    isLocalSaving = true;
+    try {
+      await window._fb.saveGupanDraft(data.date, data);
+      console.log('[gupan] ✅ Firebase 草稿寫入成功 opu=', data.taiVals?.opu, 'te=', data.taiVals?.te);
+      setAutosaveBadge(`自動儲存 ${hhmm(new Date())}`);
+    } catch(e) {
+      console.error('[gupan] ❌ Firebase 草稿寫入失敗：', e);
+      showToast('雲端儲存失敗，資料僅存本機', 'warn');
+    } finally {
+      setTimeout(() => { isLocalSaving = false; }, 500);
+    }
+  }, 2000);
+}
+
+function startRealtimeSync() {
+  const today = todayStr();
+  if (_draftUnsubscribe) { _draftUnsubscribe(); _draftUnsubscribe = null; }
+  if (!window._fb?.subscribeGupanDraft) return;
+  _draftUnsubscribe = window._fb.subscribeGupanDraft(today, (data) => {
+    if (isInitializing || isLocalSaving) return;
+    if (!data) return;
+    console.log('[gupan] 📡 onSnapshot 遠端更新 opu=', data.taiVals?.opu);
+    applyDraftData(data);
+    setFetchBadge(`即時更新 ${hhmm(new Date())}`);
+  });
+}
+
+function applyDraftData(data) {
+  if (!data) { console.log('[gupan] applyDraftData: data 為 null，略過'); return; }
+  if (!data.date) { console.log('[gupan] applyDraftData: 無 date 欄位', data); return; }
+  if (data.date !== todayStr()) { console.log('[gupan] applyDraftData: 日期不符，略過', data.date, '≠', todayStr()); return; }
+  if (data._cleared) {
+    console.log('[gupan] 收到 _cleared 訊號，強制重置本地畫面');
+    taiVals = { opu:0, te:0, szu:0, fbt:0, bt:0, tbx:0 };
+    document.querySelectorAll('#page-gupan input, #page-gupan select, #page-gupan textarea').forEach(el => { el.value = ''; });
+    clearAllDiffHighlights();
+    switchState('A');
+    updateAllSuggestions();
+    calcOil();
+    calcHepes();
+    return;
+  }
+  console.log('[gupan] applyDraftData: 開始套用，taiVals=', JSON.stringify(data.taiVals), 'fields keys=', Object.keys(data.fields||{}));
+  if (data.taiVals) Object.assign(taiVals, data.taiVals);
+  if (data.fields) {
+    Object.entries(data.fields).forEach(([id, val]) => {
+      const el = document.getElementById(id);
+      if (el && val !== undefined) el.value = val;
+    });
+  }
+  if (data.confirm && data.state === 'C') {
+    const set = (id, v) => { const el = document.getElementById(id); if (el && v) el.textContent = v; };
+    set('confirm-staff-a',    data.confirm.staffA);
+    set('confirm-staff-b',    data.confirm.staffB);
+    set('confirm-time-display', data.confirm.timeDisp);
+    set('confirm-info-text',  data.confirm.infoText);
+  }
+  // 單向守衛：state 只能前進（A→B→C），防止其他裝置的舊草稿把狀態拉回
+  const _rank = { A: 0, B: 1, C: 2 };
+  if (data.state && (_rank[data.state] ?? -1) >= (_rank[currentState] ?? 0)) {
+    switchState(data.state);
+  }
+  updateAllSuggestions();
+  calcOil();
+  calcHepes();
+}
+
+async function loadFromCloud() {
+  const today = todayStr();
+  let data = null;
+  let fromCloud = false;
+  try { data = await window._fb.getGupanDraft(today); if (data) fromCloud = true; } catch(e) {}
+  if (!data) {
+    try { data = JSON.parse(localStorage.getItem(STORAGE_KEY) || 'null'); } catch(e) {}
+  }
+  console.log('[gupan] loadFromCloud 結果：', data ? `date=${data.date} opu=${data.taiVals?.opu} fromCloud=${fromCloud}` : 'null（無草稿）');
+  applyDraftData(data);
+  // 設定 badge
+  if (data) {
+    setFetchBadge(`資料更新 ${hhmm(new Date())}`);
+    if (data.savedAt) {
+      const saved = new Date(data.savedAt);
+      setAutosaveBadge(`雲端進度 ${hhmm(saved)}`);
+    }
+  } else {
+    setFetchBadge(`資料更新 ${hhmm(new Date())}`);
+    setAutosaveBadge('尚無雲端進度');
+  }
+}
+
+// ══════════════════════════════════════════
+// 在庫參考數字（盤點 + 進貨 - 備盤公式）
+// ══════════════════════════════════════════
+
+async function resetToday() {
+  localStorage.removeItem(STORAGE_KEY);
+  // 同步清除 Firebase 草稿
+  try { await window._fb.saveGupanDraft(todayStr(), { date: todayStr(), _cleared: true }); } catch(e) {}
+  taiVals = { opu:0, te:0, szu:0, fbt:0, bt:0, tbx:0 };
+  document.querySelectorAll('#page-gupan input, #page-gupan select, #page-gupan textarea').forEach(el => { el.value = ''; });
+  clearAllDiffHighlights();
+  switchState('A');
+  updateAllSuggestions();
+  calcOil();
+  calcHepes();
+  showToast('已清除今日資料，回到 State A', 'default');
+}
+
+// ══════════════════════════════════════════
+// STATE MACHINE
+// ══════════════════════════════════════════
+function switchState(state) {
+  // 切入 B/C 時立刻清 debounce timer，防止舊 A-state 的存檔把狀態拉回
+  if (state !== 'A') clearTimeout(_draftDebounceTimer);
+  currentState = state;
+
+  document.querySelectorAll('.demo-btn').forEach((btn, i) => {
+    btn.classList.toggle('active', ['A','B','C'][i] === state);
+  });
+
+  document.getElementById('banner-b').classList.toggle('hidden', state !== 'B');
+  document.getElementById('banner-c').classList.toggle('hidden', state !== 'C');
+
+  document.getElementById('btn-a').classList.toggle('hidden', state !== 'A');
+  document.getElementById('btn-b').classList.toggle('hidden', state !== 'B');
+  document.getElementById('btn-c').classList.toggle('hidden', state !== 'C');
+
+  document.getElementById('confirm-card').classList.toggle('hidden', state !== 'C');
+
+  const formEl = document.getElementById('page-gupan');
+  const staffBWrapper = document.getElementById('staff-b-wrapper');
+  const staffBSelect = document.getElementById('staff-b');
+
+  if (state === 'A') {
+    // 解鎖所有欄位，隱藏核對人
+    formEl.classList.remove('form-locked');
+    formEl.querySelectorAll('input, select, textarea').forEach(inp => { inp.disabled = false; });
+    staffBWrapper.classList.add('hidden');
+    staffBSelect.disabled = true;
+    staffBSelect.value = '';
+  } else if (state === 'B') {
+    // 鎖定所有資料欄位與估盤人，顯示並開放核對人
+    formEl.classList.remove('form-locked');
+    formEl.querySelectorAll('input, select, textarea').forEach(inp => { inp.disabled = true; });
+    staffBWrapper.classList.remove('hidden');
+    staffBSelect.disabled = false;
+  } else {
+    // State C：全面鎖定
+    formEl.classList.add('form-locked');
+    formEl.querySelectorAll('input, select, textarea').forEach(inp => { inp.disabled = true; });
+    staffBWrapper.classList.remove('hidden');
+  }
+}
+
+// 立即儲存狀態到 Firebase（不走 debounce），用於 A→B、B→C 跳轉
+async function saveStateNow() {
+  clearTimeout(_draftDebounceTimer);
+  const data = buildDraftPayload();
+  try { localStorage.setItem(STORAGE_KEY, JSON.stringify(data)); } catch(e) {}
+  isLocalSaving = true;
+  try {
+    await window._fb.saveGupanDraft(data.date, data);
+    setAutosaveBadge(`自動儲存 ${hhmm(new Date())}`);
+  } catch(e) {
+    console.error('[gupan] saveStateNow 失敗', e);
+  } finally {
+    setTimeout(() => { isLocalSaving = false; }, 500);
+  }
+}
+
+function submitGupan() {
+  const staffA = document.getElementById('staff-a').value;
+  if (!staffA) { window.scrollTo({ top:0, behavior:'smooth' }); showToast('請先選擇估盤人', 'warn'); return; }
+  window.scrollTo({ top:0, behavior:'smooth' });
+  switchState('B');
+  saveStateNow(); // 立即同步狀態給所有裝置
+}
+
+async function confirmGupan() {
+  const staffB = document.getElementById('staff-b').value;
+  if (!staffB) { window.scrollTo({ top:0, behavior:'smooth' }); showToast('請先選擇核對人', 'warn'); return; }
+  const now = new Date();
+  const t = `${String(now.getHours()).padStart(2,'0')}:${String(now.getMinutes()).padStart(2,'0')}`;
+  const staffA = document.getElementById('staff-a').value || '—';
+  document.getElementById('confirm-staff-a').textContent = staffA;
+  document.getElementById('confirm-staff-b').textContent = staffB;
+  document.getElementById('confirm-time-display').textContent = `${now.getFullYear()}/${String(now.getMonth()+1).padStart(2,'0')}/${String(now.getDate()).padStart(2,'0')} ${t}`;
+  document.getElementById('confirm-info-text').textContent = `${staffB} 核對，${t}`;
+  switchState('C');
+  try {
+    await saveConfirmedData(now, t, staffA, staffB);
+    saveStateNow(); // 確保正式紀錄寫入成功後才廣播鎖定
+  } catch(e) {
+    console.error('[confirmGupan] 儲存失敗', e);
+    showToast('核對儲存失敗，請重試', 'warn');
+    switchState('B'); // 退回讓使用者可重試
+  }
+}
+
+async function saveConfirmedData(now, t, staffA, staffB) {
+  const dateStr = `${now.getFullYear()}/${String(now.getMonth()+1).padStart(2,'0')}/${String(now.getDate()).padStart(2,'0')}`;
+
+  function effGivf(d) {
+    const v = parseFloat(document.getElementById(`givf-in-${d.key}`)?.value);
+    return isNaN(v) ? 0 : v;
+  }
+  function effMatrix(d, side) {
+    const v = parseFloat(document.getElementById(`mx-in-${side}-${d.key}`)?.value);
+    return isNaN(v) ? 0 : v;
+  }
+
+  const givf = {};
+  givfDishes.forEach(d => { givf[d.key] = effGivf(d); });
+
+  const matrix = {};
+  matrixDishes.forEach(d => {
+    matrix[d.key] = { h5: effMatrix(d, 'h5'), gx: effMatrix(d, 'gx') };
+  });
+
+  const oilCans   = parseInt(document.getElementById('oil-result')?.textContent) || 0;
+  const hepesCans = parseInt(document.getElementById('he-result')?.textContent)  || 0;
+
+  const payload = {
+    date: dateStr,
+    confirmedAt: t,
+    staffA,
+    staffB,
+    note: document.getElementById('gupan-note')?.value?.trim() || '',
+    taiVals: { ...taiVals },
+    givf,
+    matrix,
+    oilCans,
+    hepesCans,
+  };
+
+  try {
+    localStorage.setItem('gupan-confirmed', JSON.stringify(payload));
+    await window._fb.saveGupanSnapshot(payload);
+  } catch(e) { console.error('[gupan] Firebase 儲存失敗', e); }
+}
+
+// ══════════════════════════════════════════
+// MOBILE NAV
+// ══════════════════════════════════════════
+function openNav() {
+  document.getElementById('nav-drawer').classList.add('open');
+  document.getElementById('nav-overlay').classList.add('open');
+}
+function closeNav() {
+  document.getElementById('nav-drawer').classList.remove('open');
+  document.getElementById('nav-overlay').classList.remove('open');
+}
+
+// ══════════════════════════════════════════
+// 長按提示（.hint-icon）
+// ══════════════════════════════════════════
+(function() {
+  const popup = document.createElement('div');
+  popup.id = 'hint-popup';
+  document.body.appendChild(popup);
+
+  function show(el) {
+    const text = el.dataset.hint;
+    if (!text) return;
+    popup.textContent = text;
+    popup.classList.add('visible');
+    const r  = el.getBoundingClientRect();
+    const pr = popup.getBoundingClientRect(); // 取 popup 實際高度
+    let left = r.left - 100;
+    if (left < 8) left = 8;
+    if (left + 240 > window.innerWidth) left = window.innerWidth - 244;
+    // 優先顯示在上方；上方空間不足時 fallback 到下方
+    let top = r.top - pr.height - 8;
+    if (top < 8) top = r.bottom + 8;
+    popup.style.left = left + 'px';
+    popup.style.top  = top  + 'px';
+  }
+
+  function hide() {
+    popup.classList.remove('visible');
+  }
+
+  // 觸控：按住立刻顯示，放開立刻消失
+  document.addEventListener('touchstart', e => {
+    const el = e.target.closest('.hint-icon');
+    if (!el) return;
+    e.preventDefault(); // 防止觸發 click
+    show(el);
+  }, { passive: false });
+
+  document.addEventListener('touchend', () => hide(), { passive: true });
+  document.addEventListener('touchcancel', () => hide(), { passive: true });
+  document.addEventListener('touchmove', () => hide(), { passive: true });
+
+  // 桌面：按住顯示，放開消失
+  document.addEventListener('mousedown', e => {
+    const el = e.target.closest('.hint-icon');
+    if (!el) return;
+    show(el);
+  });
+
+  document.addEventListener('mouseup', () => hide());
+  document.addEventListener('mouseleave', () => hide());
+})();
+
+// ══════════════════════════════════════════
+// QC 待處理橫幅
+async function checkQcBanner() {
+  try {
+    const jin = await (window._fb?.getJinhuoRecords?.() ||
+      Promise.resolve(JSON.parse(localStorage.getItem('jinhuo-records') || '[]')));
+    // 哪些品項需要 QC 由品項主檔的 needQC 欄位決定（REQUIRE_QC_ITEMS 衍生自此），不寫死代號或品項名稱
+    const pendingIds = REQUIRE_QC_ITEMS.filter(id => jin.some(r => r.productId === id && !r.isVoided && r.qcStatus === 'pending'));
+    const pendingVendors = [...new Set(pendingIds.map(id => PRODUCT_MAP[id]?.vendor).filter(Boolean))];
+    const pendingNames = [...new Set(pendingIds.map(id => PRODUCT_MAP[id]?.name).filter(Boolean))];
+    const hasPending = pendingIds.length > 0;
+    if (hasPending) {
+      const textEl = document.getElementById('banner-qc-text');
+      if (textEl) textEl.textContent = `⚠️ ${pendingVendors.join(' / ')} 的 ${pendingNames.join('、')} 有新批號待 QC，請多估一盤 TE 盤`;
+    }
+    document.getElementById('banner-qc')?.classList.toggle('hidden', !hasPending);
+  } catch(e) { console.warn('[gupan] QC banner check failed', e); }
+}
+
+// INIT
+// ══════════════════════════════════════════
+(async function init() {
+  buildTaiGrid();
+
+  // 等 Firebase bridge（module script）設定完 window._fb，才能嘗試讀 dish_config
+  await new Promise(r => {
+    if (window._fb?.subscribeGupanDraft) { r(); return; }
+    window.addEventListener('fb-ready', r, { once: true });
+  });
+
+  await Promise.all([resolveDishLists(), resolveBulkFormulas(), resolveStaffList()]);
+  buildGivfTable();
+  buildMatrixTable();
+  switchState('A');
+
+  try {
+    await loadFromCloud();
+  } finally {
+    isInitializing = false;
+  }
+  startRealtimeSync();
+  checkQcBanner();
+
+  const formEl = document.getElementById('page-gupan');
+  formEl.addEventListener('input',  saveToStorage);
+  formEl.addEventListener('change', saveToStorage);
+})();
+
+</script>
+</body>
+</html>

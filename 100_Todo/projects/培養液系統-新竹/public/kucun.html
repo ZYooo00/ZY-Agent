@@ -1,0 +1,2434 @@
+﻿<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+<title>培養液管理系統 — 庫存總覽</title>
+<link rel="manifest" href="manifest.json">
+<meta name="theme-color" content="#9590D0">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<link rel="stylesheet" href="design.css">
+<script src="https://cdn.tailwindcss.com"></script>
+<script src="tailwind-config.js"></script>
+<link href="https://fonts.googleapis.com/css2?family=Figtree:wght@400;500;600;700&family=Noto+Sans+TC:wght@300;400;500;700&display=swap" rel="stylesheet">
+<script src="design.js" defer></script>
+<!-- Firebase Phase 9b bridge -->
+<script type="module">
+  import { initFirebaseApp, saveJinhuoRecord, appendKucunLog as appendLog,
+           getJinhuoRecords, getKucunChangelog, getKucunChangelogByRange, getLatestPandian, getPandianHistory,
+           getLatestBeipan, getOrders, getGlobalSettings, getStaffConfig, getProductsConfig } from './firebase-service.js?v=21';
+  try { await initFirebaseApp(); } catch(e) { console.error('[Firebase] 初始化失敗', e); }
+  window._fb = { saveJinhuoRecord, appendLog,
+                 getJinhuoRecords, getKucunChangelog, getKucunChangelogByRange, getLatestPandian, getPandianHistory,
+                 getLatestBeipan, getOrders, getGlobalSettings, getStaffConfig, getProductsConfig };
+  try {
+    const settings = await getGlobalSettings();
+    if (settings && typeof window.applyGlobalSettings === 'function') window.applyGlobalSettings(settings);
+  } catch (e) { console.warn('[global_settings] 讀取失敗，使用內建預設', e); }
+  try {
+    const rows = await getProductsConfig();
+    if (typeof window.resolveProductsFromConfig === 'function') window.resolveProductsFromConfig(rows);
+  } catch (e) { console.warn('[products_config] 讀取失敗，使用內建預設', e); }
+  window.__fbDone = true;
+  window.dispatchEvent(new CustomEvent('fb-ready'));
+</script>
+<style>
+  /* ── Sort tabs ── */
+  .sort-tab { padding:6px 14px; border-radius:8px; font-size:13px; font-weight:500; color:#64748B; cursor:pointer; transition:all .15s; border:1.5px solid transparent; }
+  .sort-tab:hover { background:#F1F5F9; }
+  .sort-tab.active { background:#EDE9FF; color:#7A75BB; border-color:#C4BFEA; font-weight:600; }
+
+  /* ── Inventory table layout ── */
+  .inv-mirror { overflow-x:auto; overflow-y:hidden; height:14px; background:#F8F7FD; border-bottom:1px solid #E2E4F4; }
+  .inv-mirror { margin-left:390px; margin-right:210px; }
+  .inv-mirror::-webkit-scrollbar { height:8px; }
+  #inv-spacer { height:1px; }
+  .inv-wrap { overflow-x:auto; overflow-y:auto; max-height:500px; }
+  #inv-wrap::-webkit-scrollbar:horizontal { display:none; }
+  #inv-table { border-collapse:separate; border-spacing:0; width:max-content; min-width:100%; table-layout:fixed; }
+  #inv-table th { position:sticky; top:0; background-color:#F8F7FD; z-index:15; font-size:11.5px; font-weight:700; color:#64748B; letter-spacing:.05em; padding:10px 12px; border-bottom:2px solid #E2E4F4; white-space:nowrap; }
+  #inv-table td { padding:10px 12px; border-bottom:1px solid #F1F5F9; vertical-align:top; font-size:13.5px; background-color:white; }
+  #inv-table tbody tr:last-child td { border-bottom:none; }
+  #inv-table tbody tr:hover td { background-color:#FAFAFA; }
+  #inv-table tbody tr { cursor:pointer; }
+  /* Sticky left columns */
+  .sl { position:sticky; z-index:20; }
+  .sl-0 { left:0;    width:140px; min-width:140px; max-width:140px; }
+  .sl-1 { left:140px; width:80px;  min-width:80px;  max-width:80px;  text-align:center; }
+  .sl-2 { left:220px; width:80px;  min-width:80px;  max-width:80px;  text-align:center; }
+  .sl-3 { left:300px; width:90px;  min-width:90px;  max-width:90px;  text-align:center; box-shadow:6px 0 10px -2px rgba(0,0,0,.12); }
+  /* Sticky right columns */
+  .sr-1 { position:sticky; right:100px; z-index:20; width:110px; min-width:110px; max-width:110px; text-align:center; box-shadow:-6px 0 10px -2px rgba(0,0,0,.12); }
+  .sr   { position:sticky; right:0;     z-index:20; width:100px; min-width:100px; max-width:100px; text-align:center; box-shadow:none; }
+  /* Bulletproof backgrounds & z-index */
+  #inv-table th, #inv-table td { box-sizing:border-box; }
+  #inv-table th.sl, #inv-table th.sr-1, #inv-table th.sr { background-color:#F8F7FD !important; z-index:30 !important; }
+  #inv-table td.sl, #inv-table td.sr-1, #inv-table td.sr { background-color:white !important; z-index:20 !important; }
+  #inv-table tbody tr:hover td.sl, #inv-table tbody tr:hover td.sr-1, #inv-table tbody tr:hover td.sr { background-color:#FAFAFA !important; }
+  #inv-table tr.group-row td.sl, #inv-table tr.group-row td.sr-1, #inv-table tr.group-row td.sr { background-color:#F1F5F9 !important; z-index:25 !important; }
+  /* Group header row */
+  .group-row td { background-color:#F1F5F9 !important; padding:6px 12px; font-size:11px; font-weight:700; color:#475569; letter-spacing:.07em; text-transform:uppercase; }
+  /* Year separator column */
+  th.year-sep, td.year-sep { min-width:20px; width:20px; max-width:20px; padding:0 !important; background:#EDE9FF !important; border-left:1px dashed #C4BFEA; border-right:1px dashed #C4BFEA; }
+  .year-sep-inner { writing-mode:vertical-rl; transform:rotate(180deg); font-size:9px; font-weight:700; color:#7A75BB; letter-spacing:.08em; padding:6px 0; display:block; text-align:center; }
+  /* Event columns */
+  .ev-col { min-width:80px; width:80px; text-align:center; }
+
+  /* ── KPI Cards ── */
+  .kpi-card { background:white; border:1.5px solid #E2E4F4; border-radius:16px; padding:16px 20px; cursor:pointer; transition:all .15s; flex:1; min-width:150px; user-select:none; }
+  .kpi-card:hover { border-color:#9590D0; background:#FDFCFF; }
+  .kpi-card.active { box-shadow:0 0 0 3px rgba(149,144,208,.15); }
+  .kpi-card.kpi-danger { border-color:#FCA5A5; }
+  .kpi-card.kpi-danger:hover { border-color:#EF4444; }
+  .kpi-card.kpi-danger.active { border-color:#EF4444; background:#FEF2F2; box-shadow:0 0 0 3px rgba(239,68,68,.1); }
+  .kpi-card.kpi-warn { border-color:#FDBA74; }
+  .kpi-card.kpi-warn:hover { border-color:#F97316; }
+  .kpi-card.kpi-warn.active { border-color:#F97316; background:#FFF7ED; box-shadow:0 0 0 3px rgba(249,115,22,.1); }
+  .kpi-card.kpi-blue { border-color:#93C5FD; }
+  .kpi-card.kpi-blue:hover { border-color:#3B82F6; }
+  .kpi-card.kpi-blue.active { border-color:#3B82F6; background:#EFF6FF; box-shadow:0 0 0 3px rgba(59,130,246,.1); }
+  .kpi-card.kpi-disabled { border-color:#E2E8F0; background:#F8FAFC; cursor:not-allowed; opacity:.65; }
+  .kpi-card.kpi-disabled:hover { border-color:#E2E8F0; background:#F8FAFC; }
+  .kpi-card.kpi-qc { border-color:#C4B5FD; }
+  .kpi-card.kpi-qc:hover { border-color:#7C3AED; }
+  .kpi-card.kpi-qc.active { border-color:#7C3AED; background:#F5F3FF; box-shadow:0 0 0 3px rgba(124,58,237,.1); }
+
+  /* Source badges */
+  .src-badge { display:inline-flex; align-items:center; gap:3px; padding:2px 6px; border-radius:5px; font-size:11px; font-weight:600; white-space:nowrap; }
+  .src-jinhuo  { background:#DBEAFE; color:#1D4ED8; }
+  .src-beipan  { background:#EDE9FF; color:#7A75BB; }
+  .src-pandian { background:#D1FAE5; color:#065F46; }
+  .src-order   { background:#FEF3C7; color:#92400E; }
+  .src-manual  { background:#F3F4F6; color:#374151; }
+
+  /* ── Lot inner table ── */
+  .lot-mini-tbl { border-collapse:separate; border-spacing:0; }
+  .lot-mini-tbl td { padding:1px 6px 1px 0; vertical-align:baseline; font-size:12px; white-space:nowrap; }
+  .lot-mini-tbl tr + tr td { padding-top:5px; border-top:1px dashed #F1F5F9; }
+  .lot-mini-tbl tr + tr td:first-child { padding-top:5px; }
+  .lm-qty  { color:#94A3B8; font-size:11.5px; min-width:26px; }
+  .lm-exp  { color:#64748B; }
+  /* 使用中（index 0 非過期）= 綠 */
+  .lm-exp.lm-active  { color:#15803D; font-weight:600; }
+  /* 備用（index 1+ 非過期）= 藍 */
+  .lm-exp.lm-reserve { color:#1D4ED8; }
+  /* 過期 = 灰 */
+  .lm-exp.lm-expired { color:#94A3B8; }
+  .lm-qty.lm-expired { color:#CBD5E1; }
+  .lm-lot  { font-family:'Courier New',monospace; background:#F1F5F9; padding:1px 5px; border-radius:3px; font-size:11.5px; color:#1E293B; font-weight:600; }
+  .lm-lot.lm-active-lot  { background:#DCFCE7; color:#15803D; }
+  .lm-lot.lm-reserve-lot { background:#DBEAFE; color:#1D4ED8; }
+  .lm-lot.lm-expired-lot { background:#F1F5F9; color:#CBD5E1; font-weight:400; }
+
+  /* Lot toggle btn inside th */
+  .lot-toggle-th-btn { margin-left:5px; padding:1px 6px; border-radius:4px; border:1px solid #C4BFEA; background:#EDE9FF; color:#7A75BB; font-size:10px; font-weight:600; cursor:pointer; white-space:nowrap; vertical-align:middle; }
+  .lot-toggle-th-btn:hover { background:#D8D3F5; }
+
+  /* ── Changelog section ── */
+  .cl-table { width:100%; border-collapse:collapse; min-width:500px; }
+  .cl-table th { font-size:11.5px; font-weight:700; color:#64748B; letter-spacing:.04em; padding:9px 12px; background:#F8F7FD; border-bottom:2px solid #E2E4F4; white-space:nowrap; }
+  .cl-table td { padding:9px 12px; border-bottom:1px solid #F1F5F9; font-size:13px; vertical-align:middle; }
+  .cl-table tbody tr:last-child td { border-bottom:none; }
+  .cl-group-row { cursor:pointer; }
+  .cl-group-row:hover td { background:#F5F0FB !important; }
+  .cl-group-row td { background:white; padding:10px 14px; }
+  .cl-expand-wrap td { padding:0; background:#FAFBFF; border-bottom:2px solid #E2E4F4; }
+  .cl-expand-inner { padding:8px 14px 10px 28px; }
+  .cl-expand-row { display:grid; grid-template-columns:140px 100px 160px 1fr; gap:0 8px; align-items:start; padding:5px 0; border-bottom:1px solid #F1F5F9; font-size:12.5px; }
+  .cl-expand-row:last-child { border-bottom:none; }
+  .cl-expand-row.order-row { background:#F8FAFF; border-radius:4px; }
+  /* col1-3：不換行，超長省略 */
+  .cl-expand-row > span:nth-child(1),.cl-expand-row > span:nth-child(2),.cl-expand-row > span:nth-child(3) { white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  /* col4（備註）：自動換行 */
+  .cl-expand-row > span:nth-child(4) { white-space:normal; word-break:break-word; line-height:1.6; }
+  .cl-chevron { font-size:11px; color:#94A3B8; margin-left:4px; transition:transform .15s; display:inline-block; }
+  .cl-chevron.open { transform:rotate(90deg); }
+  /* ── Date filter ── */
+  .cl-date-input { padding:5px 10px; border:1.5px solid #E2E8F0; border-radius:8px; font-size:12.5px; font-family:inherit; color:#475569; outline:none; }
+  .cl-date-input:focus { border-color:#9590D0; }
+  .cl-quick-btn { padding:4px 10px; border-radius:6px; font-size:11.5px; font-weight:500; border:1.5px solid #E2E8F0; color:#64748B; cursor:pointer; background:white; transition:all .15s; }
+  .cl-quick-btn:hover { border-color:#9590D0; color:#9590D0; }
+
+  /* ── Manual log modal ── */
+  #log-overlay { display:none; position:fixed; inset:0; background:rgba(0,0,0,.5); z-index:50; }
+  #log-overlay.open { display:block; }
+  #log-modal { position:fixed; bottom:0; left:0; right:0; background:white; border-radius:20px 20px 0 0; z-index:51; transform:translateY(102%); transition:transform .3s cubic-bezier(.4,0,.2,1); max-height:92vh; overflow-y:auto; }
+  #log-modal.open { transform:translateY(0); }
+  @media(min-width:768px){
+    #log-modal { bottom:auto; top:50%; left:50%; right:auto; transform:translateX(-50%) translateY(-45%); width:min(96vw,460px); border-radius:18px; opacity:0; transition:opacity .2s,transform .2s; pointer-events:none; max-height:88vh; }
+    #log-modal.open { transform:translateX(-50%) translateY(-50%); opacity:1; pointer-events:all; }
+  }
+  .sc-label { font-size:13px; font-weight:500; color:#475569; margin-bottom:5px; display:block; }
+  .sc-input { width:100%; padding:10px 13px; border:1.5px solid #E2E8F0; border-radius:10px; font-size:15px; font-family:'Noto Sans TC',sans-serif; background:white; transition:border-color .15s; outline:none; color:#0F172A; }
+  .sc-input:focus { border-color:#9590D0; box-shadow:0 0 0 3px rgba(149,144,208,.12); }
+  select.sc-input { appearance:none; background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' fill='none' viewBox='0 0 24 24' stroke='%2394A3B8' stroke-width='2'%3E%3Cpath stroke-linecap='round' stroke-linejoin='round' d='M19 9l-7 7-7-7'/%3E%3C/svg%3E"); background-repeat:no-repeat; background-position:right 12px center; background-size:16px; padding-right:36px; }
+
+  /* ── Info tooltip ── */
+  .info-tip { position:relative; display:inline-block; cursor:help; color:#9590D0; vertical-align:middle; }
+  .info-tip::before {
+    content: attr(data-tip);
+    position:absolute;
+    top:calc(100% + 7px);
+    bottom:auto;
+    right:-8px;
+    width:230px;
+    background:#1E293B;
+    color:white;
+    font-size:11px;
+    font-weight:400;
+    line-height:1.65;
+    padding:8px 11px;
+    border-radius:9px;
+    white-space:pre-wrap;
+    pointer-events:none;
+    opacity:0;
+    transition:opacity .15s;
+    z-index:30;
+    box-shadow:0 4px 14px rgba(0,0,0,.25);
+    font-family:'Noto Sans TC',sans-serif;
+    letter-spacing:.01em;
+  }
+  .info-tip:hover::before { opacity:1; }
+
+  /* ── Item Drawer ── */
+  #drawer-overlay { display:none; position:fixed; inset:0; z-index:44; }
+  #drawer-overlay.open { display:block; }
+  #item-drawer { position:fixed; top:56px; right:0; bottom:0; width:360px; background:white; z-index:45; transform:translateX(105%); transition:transform .28s cubic-bezier(.4,0,.2,1); border-left:1px solid #E2E4F4; display:flex; flex-direction:column; overflow:hidden; box-shadow:-4px 0 24px rgba(0,0,0,.10); }
+  #item-drawer.open { transform:translateX(0); }
+  #drawer-header { padding:16px 16px 12px; border-bottom:1px solid #F1F5F9; flex-shrink:0; }
+  #drawer-body { overflow-y:auto; flex:1; padding:16px; }
+  .dw-section { font-size:11px; font-weight:700; color:#94A3B8; letter-spacing:.06em; text-transform:uppercase; margin-bottom:8px; }
+  .dw-lot-tbl { width:100%; border-collapse:collapse; }
+  .dw-lot-tbl td { padding:5px 8px; font-size:12.5px; vertical-align:middle; border-bottom:1px solid #F8FAFC; }
+  .dw-lot-tbl tr:last-child td { border-bottom:none; }
+
+  /* ── Sticky changelog header ── */
+  .cl-table th { position:sticky; top:0; z-index:5; }
+
+  ::-webkit-scrollbar { width:6px; height:8px; }
+  ::-webkit-scrollbar-track { background:transparent; }
+  ::-webkit-scrollbar-thumb { background:#CBD5E1; border-radius:6px; }
+  html, body { overscroll-behavior:none; }
+</style>
+</head>
+<body>
+<script>
+(function(){
+  var h = location.hostname;
+  if(h !== 'stork-embryo-lab.web.app' && h !== 'stork-embryo-lab.firebaseapp.com'){
+    // 時間旅行：在 firebase-service 初始化前 override Date()，與備盤頁共用同一組 localStorage 模擬日期
+    var _sim = localStorage.getItem('test-simulated-date');
+    if(_sim){
+      var _Orig = Date;
+      window.Date = function(){
+        if(!arguments.length) return new _Orig(_sim + 'T00:00:00+08:00');
+        return new (Function.prototype.bind.apply(_Orig, [null].concat(Array.from(arguments))))();
+      };
+      window.Date.now   = function(){ return _Orig.now(); };
+      window.Date.parse = function(){ return _Orig.parse.apply(_Orig, arguments); };
+      window.Date.UTC   = function(){ return _Orig.UTC.apply(_Orig, arguments); };
+      window.Date.prototype = _Orig.prototype;
+    }
+  }
+})();
+</script>
+<!-- MOBILE NAV -->
+<div id="nav-overlay" onclick="closeNav()"></div>
+<div id="nav-drawer">
+  <div class="flex items-center gap-2 px-2 mb-4 pb-4 border-b border-slate-100">
+    <img src="icon-192.png" class="w-7 h-7 rounded-lg" alt="logo">
+    <span class="heading font-semibold text-slate-800 text-sm">培養液管理系統</span>
+  </div>
+  <div class="space-y-0.5">
+    <div class="sidebar-link" onclick="location.href='gupan.html'"><svg class="w-4 h-4 flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 012-2h2a2 2 0 012 2m-6 9l2 2 4-4"/></svg>明日估盤</div>
+    <div class="sidebar-link" onclick="location.href='beipan.html'"><svg class="w-4 h-4 flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19.428 15.428a2 2 0 00-1.022-.547l-2.387-.477a6 6 0 00-3.86.517l-.318.158a6 6 0 01-3.86.517L6.05 15.21a2 2 0 00-1.806.547M8 4h8l-1 1v5.172a2 2 0 00.586 1.414l5 5c1.26 1.26.367 3.414-1.415 3.414H4.828c-1.782 0-2.674-2.154-1.414-3.414l5-5A2 2 0 009 10.172V5L8 4z"/></svg>明日備盤</div>
+    <div class="sidebar-link" onclick="location.href='pandian.html'"><svg class="w-4 h-4 flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 012-2h2a2 2 0 012 2M9 12h6m-6 4h6"/></svg>盤點管理</div>
+    <div class="sidebar-link" onclick="location.href='order.html'"><svg class="w-4 h-4 flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M3 3h2l.4 2M7 13h10l4-8H5.4M7 13L5.4 5M7 13l-2.293 2.293c-.63.63-.184 1.707.707 1.707H17m0 0a2 2 0 100 4 2 2 0 000-4zm-8 2a2 2 0 11-4 0 2 2 0 014 0z"/></svg>訂貨管理</div>
+    <div class="sidebar-link" onclick="location.href='jinhuo.html'"><svg class="w-4 h-4 flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M20 7l-8-4-8 4m16 0l-8 4m8-4v10l-8 4m0-10L4 7m8 4v10M4 7v10l8 4"/></svg>進貨記錄</div>
+    <div class="sidebar-link" onclick="location.href='kucun.html'"><svg class="w-4 h-4 flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 19v-6a2 2 0 00-2-2H5a2 2 0 00-2 2v6a2 2 0 002 2h2a2 2 0 002-2zm0 0V9a2 2 0 012-2h2a2 2 0 012 2v10m-6 0a2 2 0 002 2h2a2 2 0 002-2m0 0V5a2 2 0 012-2h2a2 2 0 012 2v14a2 2 0 01-2 2h-2a2 2 0 01-2-2z"/></svg>庫存總覽</div>
+  </div>
+  <div class="mt-auto pt-4 border-t border-slate-100">
+    <div class="sidebar-link" onclick="location.href='admin.html'">
+      <svg fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M10.325 4.317c.426-1.756 2.924-1.756 3.35 0a1.724 1.724 0 002.573 1.066c1.543-.94 3.31.826 2.37 2.37a1.724 1.724 0 001.065 2.572c1.756.426 1.756 2.924 0 3.35a1.724 1.724 0 00-1.066 2.573c.94 1.543-.826 3.31-2.37 2.37a1.724 1.724 0 00-2.572 1.065c-.426 1.756-2.924 1.756-3.35 0a1.724 1.724 0 00-2.573-1.066c-1.543.94-3.31-.826-2.37-2.37a1.724 1.724 0 00-1.065-2.572c-1.756-.426-1.756-2.924 0-3.35a1.724 1.724 0 001.066-2.573c-.94-1.543.826-3.31 2.37-2.37.996.608 2.296.07 2.572-1.065z"/><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 12a3 3 0 11-6 0 3 3 0 016 0z"/></svg>
+      後台設定
+    </div>
+  </div>
+</div>
+
+<!-- HEADER -->
+<header class="fixed top-0 left-0 right-0 h-14 bg-white border-b border-slate-200 flex items-center justify-between px-4 z-30 shadow-sm">
+  <div class="flex items-center gap-3">
+    <button class="md:hidden w-9 h-9 flex items-center justify-center rounded-lg hover:bg-slate-100 text-slate-500" onclick="openNav()">
+      <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 6h16M4 12h16M4 18h16"/></svg>
+    </button>
+    <img src="icon-192.png" class="w-7 h-7 rounded-lg" alt="logo">
+    <span class="heading font-semibold text-slate-800 text-base">培養液管理系統</span>
+  </div>
+  <div class="flex items-center gap-3">
+    <span class="text-sm text-slate-500 tabular hidden md:block" id="today-display"></span>
+    <span id="fetch-time-badge" class="hidden items-center gap-1 text-xs text-slate-400 md:flex"></span>
+    <div class="w-8 h-8 rounded-full bg-primary-light flex items-center justify-center text-xs font-bold text-primary-dark">ZY</div>
+  </div>
+</header>
+
+<!-- LAYOUT -->
+<div class="flex min-h-screen pt-14">
+
+  <!-- DESKTOP SIDEBAR -->
+  <aside class="hidden md:flex fixed left-0 top-14 bottom-0 w-52 bg-white border-r border-slate-200 z-20 flex-col py-4">
+    <div class="px-3 space-y-0.5">
+      <div class="sidebar-link" onclick="location.href='gupan.html'"><svg class="w-4 h-4 flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 012-2h2a2 2 0 012 2m-6 9l2 2 4-4"/></svg>明日估盤</div>
+      <div class="sidebar-link" onclick="location.href='beipan.html'"><svg class="w-4 h-4 flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19.428 15.428a2 2 0 00-1.022-.547l-2.387-.477a6 6 0 00-3.86.517l-.318.158a6 6 0 01-3.86.517L6.05 15.21a2 2 0 00-1.806.547M8 4h8l-1 1v5.172a2 2 0 00.586 1.414l5 5c1.26 1.26.367 3.414-1.415 3.414H4.828c-1.782 0-2.674-2.154-1.414-3.414l5-5A2 2 0 009 10.172V5L8 4z"/></svg>明日備盤</div>
+      <div class="sidebar-link" onclick="location.href='pandian.html'"><svg class="w-4 h-4 flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 012-2h2a2 2 0 012 2M9 12h6m-6 4h6"/></svg>盤點管理</div>
+      <div class="sidebar-link" onclick="location.href='order.html'"><svg class="w-4 h-4 flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M3 3h2l.4 2M7 13h10l4-8H5.4M7 13L5.4 5M7 13l-2.293 2.293c-.63.63-.184 1.707.707 1.707H17m0 0a2 2 0 100 4 2 2 0 000-4zm-8 2a2 2 0 11-4 0 2 2 0 014 0z"/></svg>訂貨管理</div>
+      <div class="sidebar-link" onclick="location.href='jinhuo.html'"><svg class="w-4 h-4 flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M20 7l-8-4-8 4m16 0l-8 4m8-4v10l-8 4m0-10L4 7m8 4v10M4 7v10l8 4"/></svg>進貨記錄</div>
+      <div class="sidebar-link" onclick="location.href='kucun.html'"><svg class="w-4 h-4 flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 19v-6a2 2 0 00-2-2H5a2 2 0 00-2 2v6a2 2 0 002 2h2a2 2 0 002-2zm0 0V9a2 2 0 012-2h2a2 2 0 012 2v10m-6 0a2 2 0 002 2h2a2 2 0 002-2m0 0V5a2 2 0 012-2h2a2 2 0 012 2v14a2 2 0 01-2 2h-2a2 2 0 01-2-2z"/></svg>庫存總覽</div>
+    </div>
+    <div class="mt-auto px-3 pt-4 border-t border-slate-100">
+      <div class="sidebar-link" onclick="location.href='admin.html'"><svg class="w-4 h-4 flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M10.325 4.317c.426-1.756 2.924-1.756 3.35 0a1.724 1.724 0 002.573 1.066c1.543-.94 3.31.826 2.37 2.37a1.724 1.724 0 001.065 2.572c1.756.426 1.756 2.924 0 3.35a1.724 1.724 0 00-1.066 2.573c.94 1.543-.826 3.31-2.37 2.37a1.724 1.724 0 00-2.572 1.065c-.426 1.756-2.924 1.756-3.35 0a1.724 1.724 0 00-2.573-1.066c-1.543.94-3.31-.826-2.37-2.37a1.724 1.724 0 00-1.065-2.572c-1.756-.426-1.756-2.924 0-3.35a1.724 1.724 0 001.066-2.573c-.94-1.543.826-3.31 2.37-2.37.996.608 2.296.07 2.572-1.065z"/><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 12a3 3 0 11-6 0 3 3 0 016 0z"/></svg>後台設定</div>
+    </div>
+  </aside>
+
+  <!-- MAIN -->
+  <main class="flex-1 min-w-0 md:ml-52 px-4 md:px-6 py-5 pb-28 md:pb-10">
+
+    <!-- Title + controls -->
+    <div class="flex items-start justify-between gap-3 mb-4 flex-wrap">
+      <div>
+        <h1 class="heading text-2xl font-bold text-slate-800 flex items-center gap-2">
+          <svg class="w-5 h-5 text-slate-400" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 19v-6a2 2 0 00-2-2H5a2 2 0 00-2 2v6a2 2 0 002 2h2a2 2 0 002-2zm0 0V9a2 2 0 012-2h2a2 2 0 012 2v10m-6 0a2 2 0 002 2h2a2 2 0 002-2m0 0V5a2 2 0 012-2h2a2 2 0 012 2v14a2 2 0 01-2 2h-2a2 2 0 01-2-2z"/></svg>
+          庫存總覽
+        </h1>
+        <p class="text-sm text-slate-500 mt-1">即時查看各試劑庫存狀態、批號到期日與消耗趨勢</p>
+      </div>
+      <div class="flex items-center gap-2 flex-wrap" id="header-action-area">
+        <!-- Export CSV -->
+        <button onclick="exportCSV()" class="flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-emerald-200 bg-emerald-50 text-emerald-700 text-xs font-medium hover:bg-emerald-100 transition-colors">
+          <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4"/></svg>
+          匯出庫存快照
+        </button>
+        <button onclick="exportChangelogCSV()" class="flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-violet-200 bg-violet-50 text-violet-700 text-xs font-medium hover:bg-violet-100 transition-colors">
+          <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 012-2h2a2 2 0 012 2m-3 7h3m-3 4h3m-6-4h.01M9 16h.01"/></svg>
+          匯出異動日誌
+        </button>
+        <!-- Refresh -->
+        <button onclick="refresh()" class="flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-200 bg-white text-slate-600 text-xs font-medium hover:bg-slate-50 transition-colors">
+          <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15"/></svg>重新整理
+        </button>
+      </div>
+    </div>
+
+    <!-- Meta chips -->
+    <div class="flex flex-wrap gap-2 mb-4" id="meta-row"></div>
+
+    <!-- ══ 今日備盤備註 banner（有備註時才顯示）══ -->
+    <div id="beipan-note-banner" class="hidden mb-4 px-5 py-3.5 rounded-xl border-2 border-violet-300 bg-violet-50 flex items-start gap-3">
+      <svg class="w-5 h-5 text-violet-500 flex-shrink-0 mt-0.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M11 5H6a2 2 0 00-2 2v11a2 2 0 002 2h11a2 2 0 002-2v-5m-1.414-9.414a2 2 0 112.828 2.828L11.828 15H9v-2.828l8.586-8.586z"/></svg>
+      <div>
+        <div class="text-xs font-bold text-violet-500 uppercase tracking-wider mb-1">今日備盤備註</div>
+        <div id="beipan-note-content" class="text-sm font-medium text-violet-900" style="white-space:pre-wrap"></div>
+      </div>
+    </div>
+
+    <!-- ══ KPI CARDS ══ -->
+    <div id="kpi-section" class="hidden mb-5">
+      <div class="flex flex-wrap gap-3">
+        <div class="kpi-card kpi-danger" id="kpi-shortage" onclick="setKpiFilter('shortage')">
+          <div class="text-xs font-semibold text-red-400 mb-1 uppercase tracking-wider">⚠️ 缺貨警示</div>
+          <div class="flex items-end gap-2">
+            <span class="text-3xl font-bold text-red-600 tabular" id="kpi-shortage-num">0</span>
+            <span class="text-sm text-slate-500 mb-0.5">個品項</span>
+          </div>
+          <div class="text-xs text-slate-400 mt-1">庫存低於安全量</div>
+        </div>
+        <div class="kpi-card kpi-warn" id="kpi-expiring" onclick="setKpiFilter('expiring')">
+          <div class="text-xs font-semibold text-orange-400 mb-1 uppercase tracking-wider">⏳ 效期危急</div>
+          <div class="flex items-end gap-2">
+            <span class="text-3xl font-bold text-orange-500 tabular" id="kpi-expiring-num">0</span>
+            <span class="text-sm text-slate-500 mb-0.5">個批號</span>
+          </div>
+          <div class="text-xs text-slate-400 mt-1" id="kpi-expiring-label">即將過期</div>
+        </div>
+        <div class="kpi-card kpi-blue" id="kpi-pending" onclick="setKpiFilter('pending')">
+          <div class="text-xs font-semibold text-blue-400 mb-1 uppercase tracking-wider">📦 待收貨</div>
+          <div class="flex items-end gap-2">
+            <span class="text-3xl font-bold text-blue-600 tabular" id="kpi-pending-num">0</span>
+            <span class="text-sm text-slate-500 mb-0.5">個品項</span>
+          </div>
+          <div class="text-xs text-slate-400 mt-1">已訂購未到貨</div>
+        </div>
+        <div class="kpi-card kpi-qc" id="kpi-qc" onclick="setKpiFilter('qc')">
+          <div class="text-xs font-semibold text-violet-500 mb-1 uppercase tracking-wider">🔬 待 QC</div>
+          <div class="flex items-end gap-2">
+            <span class="text-3xl font-bold text-violet-600 tabular" id="kpi-qc-num">0</span>
+            <span class="text-sm text-slate-500 mb-0.5">個批號</span>
+          </div>
+          <div class="text-xs text-slate-400 mt-1">待確認 QC 通過</div>
+        </div>
+        <div class="kpi-card kpi-danger" id="kpi-disposal" onclick="setKpiFilter('disposal')">
+          <div class="text-xs font-semibold text-red-500 mb-1 uppercase tracking-wider">🗑️ 待報廢</div>
+          <div class="flex items-end gap-2">
+            <span class="text-3xl font-bold text-red-600 tabular" id="kpi-disposal-num">0</span>
+            <span class="text-sm text-slate-500 mb-0.5">個批號</span>
+          </div>
+          <div class="text-xs text-slate-400 mt-1">已過期且尚有庫存</div>
+        </div>
+      </div>
+      <div id="kpi-filter-bar" class="hidden mt-3 flex items-center gap-2 text-xs text-slate-500">
+        <span>篩選中：</span>
+        <span id="kpi-filter-label" class="font-semibold text-primary-dark"></span>
+        <button onclick="setKpiFilter(null)" class="ml-1 px-2 py-0.5 rounded-md bg-slate-100 text-slate-500 hover:bg-slate-200 transition-colors">✕ 清除</button>
+      </div>
+    </div>
+
+    <!-- Search + Sort row -->
+    <div class="flex flex-wrap items-center gap-3 mb-4">
+      <!-- Search box -->
+      <div class="relative">
+        <svg class="w-4 h-4 absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z"/></svg>
+        <input type="text" id="search-input" placeholder="搜尋品項…" oninput="handleSearch(this.value)"
+          class="pl-9 pr-3 py-2 border border-slate-200 rounded-xl text-sm focus:outline-none focus:border-primary transition-colors bg-white w-44">
+      </div>
+      <!-- Sort tabs -->
+      <div class="flex items-center gap-1.5 bg-white border border-slate-200 rounded-xl px-3 py-2">
+        <span class="text-xs text-slate-400 mr-1">排序：</span>
+        <button class="sort-tab active" data-sort="group" onclick="setSort('group')">種類</button>
+        <button class="sort-tab" data-sort="vendor" onclick="setSort('vendor')">廠商</button>
+        <button class="sort-tab" data-sort="status" onclick="setSort('status')">狀態</button>
+      </div>
+      <!-- Table date range -->
+      <div class="flex items-center gap-1.5 bg-white border border-slate-200 rounded-xl px-3 py-2">
+        <span class="text-xs text-slate-400 mr-1">欄位：</span>
+        <select id="table-range-select" onchange="setTableRange(+this.value)" class="text-xs border-0 bg-transparent focus:outline-none text-slate-600 font-medium cursor-pointer">
+          <option value="10">近 10 天</option>
+          <option value="30" selected>近 30 天</option>
+          <option value="50">近 50 天</option>
+        </select>
+      </div>
+    </div>
+
+    <!-- Empty state -->
+    <div id="empty-state" class="hidden bg-white border border-slate-200 rounded-2xl p-10 text-center mb-6">
+      <div class="w-14 h-14 bg-slate-100 rounded-full flex items-center justify-center mx-auto mb-4">
+        <svg class="w-7 h-7 text-slate-400" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M20 13V6a2 2 0 00-2-2H6a2 2 0 00-2 2v7m16 0v5a2 2 0 01-2 2H6a2 2 0 01-2-2v-5m16 0h-2.586a1 1 0 00-.707.293l-2.414 2.414a1 1 0 01-.707.293h-3.172a1 1 0 01-.707-.293l-2.414-2.414A1 1 0 006.586 13H4"/></svg>
+      </div>
+      <p class="text-slate-600 font-medium mb-1">尚無盤點或備盤紀錄</p>
+      <p class="text-sm text-slate-400">請先完成一次盤點（gupan.html）或備盤（beipan.html），資料即可顯示於此。</p>
+    </div>
+
+    <!-- ══ INVENTORY TABLE ══ -->
+    <div id="inv-wrap-outer" class="hidden">
+      <div class="bg-white rounded-2xl border border-slate-200 overflow-hidden mb-6">
+        <div class="md:hidden px-4 py-2 bg-amber-50 border-b border-amber-100 text-xs text-amber-700 flex items-center gap-1.5">
+          <svg class="w-3.5 h-3.5 flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M7 16l-4-4m0 0l4-4m-4 4h18"/></svg>
+          左右滑動可查看使用紀錄
+        </div>
+        <!-- Top scrollbar mirror -->
+        <div class="hidden md:block inv-mirror" id="inv-mirror"><div id="inv-spacer"></div></div>
+        <!-- Single table -->
+        <div class="inv-wrap" id="inv-wrap">
+          <table id="inv-table">
+            <thead id="inv-thead"></thead>
+            <tbody id="inv-tbody"></tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+
+    <!-- ══ CHANGELOG / USAGE SECTION ══ -->
+    <div class="bg-white rounded-2xl border border-slate-200 overflow-hidden mb-6">
+      <div class="px-5 py-3.5 border-b border-slate-100 flex items-center justify-between">
+        <div class="flex items-center gap-2">
+          <svg class="w-4 h-4 text-slate-500" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 012-2h2a2 2 0 012 2m-3 7h3m-3 4h3m-6-4h.01M9 16h.01"/></svg>
+          <h2 class="heading font-semibold text-slate-700 text-sm">更新紀錄</h2>
+          <span id="cl-count" class="text-xs text-slate-400"></span>
+        </div>
+        <button onclick="openLogModal()" class="flex items-center gap-1.5 bg-primary text-white px-3 py-1.5 rounded-lg text-xs font-semibold hover:bg-primary-dark transition-colors">
+          <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 4v16m8-8H4"/></svg>登記使用
+        </button>
+      </div>
+      <div class="px-5 py-2.5 border-b border-slate-100 flex flex-wrap items-center gap-2">
+        <span class="text-xs text-slate-500 font-medium">篩選：</span>
+        <button class="cl-filter-btn active text-xs px-2.5 py-1 rounded-md font-medium" data-f="" onclick="setCLFilter('')">全部</button>
+        <button class="cl-filter-btn text-xs px-2.5 py-1 rounded-md font-medium" data-f="jinhuo:receive" onclick="setCLFilter('jinhuo:receive')">進貨</button>
+        <button class="cl-filter-btn text-xs px-2.5 py-1 rounded-md font-medium" data-f="beipan" onclick="setCLFilter('beipan')">備盤</button>
+        <button class="cl-filter-btn text-xs px-2.5 py-1 rounded-md font-medium" data-f="pandian" onclick="setCLFilter('pandian')">盤點</button>
+        <button class="cl-filter-btn text-xs px-2.5 py-1 rounded-md font-medium" data-f="order" onclick="setCLFilter('order')">訂貨</button>
+        <button class="cl-filter-btn text-xs px-2.5 py-1 rounded-md font-medium" data-f="manual" onclick="setCLFilter('manual')">手動</button>
+        <button class="cl-filter-btn text-xs px-2.5 py-1 rounded-md font-medium" data-f=":void" onclick="setCLFilter(':void')">異常/作廢</button>
+        <button class="cl-filter-btn text-xs px-2.5 py-1 rounded-md font-medium" data-f=":edit" onclick="setCLFilter(':edit')">修改/調整</button>
+      </div>
+      <div class="px-5 py-2.5 border-b border-slate-100 flex flex-wrap items-center gap-2">
+        <span class="text-xs text-slate-500 font-medium">期間：</span>
+        <input type="date" id="cl-date-from" class="cl-date-input" onchange="fetchChangelogIfNeeded()">
+        <span class="text-slate-300 text-xs">—</span>
+        <input type="date" id="cl-date-to" class="cl-date-input" onchange="fetchChangelogIfNeeded()">
+        <button class="cl-quick-btn" onclick="setCLDateRange('thisMonth')">本月</button>
+        <button class="cl-quick-btn" onclick="setCLDateRange('lastMonth')">上個月</button>
+        <button class="cl-quick-btn" onclick="setCLDateRange('quarter')">近一季</button>
+        <button class="cl-quick-btn" onclick="setCLDateRange('')" style="color:#94A3B8">清除</button>
+        <button class="cl-quick-btn" onclick="exportChangelogCSV()" style="margin-left:8px;border-color:#9590D0;color:#7A75BB;font-weight:600">匯出區間日誌</button>
+        <span class="text-slate-300 text-xs ml-2">|</span>
+        <span class="text-xs text-slate-500 font-medium ml-2">顯示：</span>
+        <select id="cl-count-select" class="text-xs border border-slate-200 rounded-lg px-2 py-0.5 bg-white focus:outline-none text-slate-600" onchange="if(cachedData) fetchChangelogIfNeeded()">
+          <option value="10">10 筆</option>
+          <option value="30" selected>30 筆</option>
+          <option value="50">50 筆</option>
+          <option value="100">100 筆</option>
+        </select>
+      </div>
+      <div style="overflow:auto; max-height:480px;">
+        <table class="cl-table" id="cl-table">
+          <thead>
+            <tr>
+              <th style="min-width:380px">操作事件</th>
+              <th style="min-width:80px">操作人</th>
+            </tr>
+          </thead>
+          <tbody id="cl-tbody"></tbody>
+        </table>
+      </div>
+      <div id="cl-empty" class="hidden py-10 text-center text-slate-400 text-sm">
+        <p>尚無紀錄。各頁面儲存後會自動寫入，或點「登記使用」手動新增。</p>
+      </div>
+    </div>
+
+  </main>
+</div>
+
+<!-- ══ MANUAL LOG MODAL ══ -->
+<div id="log-overlay" onclick="closeLogModal()"></div>
+<div id="log-modal">
+  <div class="flex justify-center pt-3 pb-1 md:hidden">
+    <div class="w-10 h-1 bg-slate-200 rounded-full"></div>
+  </div>
+  <div class="px-5 pt-4 pb-3 flex items-center justify-between border-b border-slate-100">
+    <h2 class="heading font-semibold text-slate-800">登記使用 / 手動紀錄</h2>
+    <button onclick="closeLogModal()" class="w-8 h-8 flex items-center justify-center rounded-lg text-slate-400 hover:bg-slate-100">
+      <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"/></svg>
+    </button>
+  </div>
+  <div class="px-5 py-4 space-y-4">
+    <div>
+      <label class="sc-label">品項 <span class="text-red-400">*</span></label>
+      <select id="log-product" class="sc-input" onchange="updateLogLotOptions()"><option value="">請選擇品項…</option></select>
+    </div>
+    <!-- 掃碼相機容器（隱藏） -->
+    <div id="log-scanner-container" class="hidden px-0 pb-1">
+      <div class="bg-slate-900 rounded-xl overflow-hidden relative">
+        <div id="log-reader" style="width:100%;min-height:180px"></div>
+        <button onclick="stopLogScanner()"
+          class="absolute top-2 right-2 bg-black/50 text-white px-2.5 py-1 rounded-lg text-xs">✕ 關閉</button>
+      </div>
+      <!-- 多鏡頭切換列（有多顆後置鏡頭時才顯示） -->
+      <div id="log-camera-switch-wrap" class="hidden mt-2 flex items-center justify-between px-1">
+        <span id="log-camera-label" class="text-slate-400 text-xs truncate max-w-[60%]">主鏡頭</span>
+        <button onclick="switchLogCamera()"
+          class="text-xs text-violet-600 bg-violet-50 px-2.5 py-1 rounded-lg font-medium hover:bg-violet-100 transition-colors">
+          🔄 切換鏡頭
+        </button>
+      </div>
+    </div>
+    <div class="grid grid-cols-2 gap-3">
+      <div>
+        <div class="flex items-center justify-between mb-1">
+          <label class="sc-label" style="margin-bottom:0">批號 <span class="text-red-400" id="log-lot-required">*</span></label>
+          <button onclick="startLogScanner()"
+            class="text-xs text-violet-600 bg-violet-50 px-2.5 py-1 rounded-lg flex items-center gap-1 font-medium hover:bg-violet-100 transition-colors">
+            📷 掃碼帶入
+          </button>
+        </div>
+        <input id="log-lot" type="text" class="sc-input" placeholder="如 53651" list="log-lot-list" autocomplete="off">
+        <datalist id="log-lot-list"></datalist>
+      </div>
+      <div>
+        <label class="sc-label">使用數量 <span class="text-red-400">*</span></label>
+        <div class="flex items-center gap-2">
+          <span id="log-qty-sign" class="text-lg font-bold w-5 text-center"></span>
+          <input id="log-qty" type="number" min="1" step="1" class="sc-input flex-1" placeholder="如 5">
+        </div>
+      </div>
+    </div>
+    <!-- 效期欄（還入時顯示） -->
+    <div id="log-expiry-row" class="hidden">
+      <label class="sc-label">效期 <span class="text-red-400">*</span></label>
+      <input id="log-expiry" type="date" class="sc-input">
+      <p class="text-xs text-slate-400 mt-1">選擇已有批號時自動帶入（唯讀）；全新批號請填寫</p>
+    </div>
+    <div class="grid grid-cols-2 gap-3">
+      <div>
+        <label class="sc-label">使用日期 <span class="text-red-400">*</span></label>
+        <input id="log-date" type="date" readonly class="sc-input bg-slate-100 text-slate-400 cursor-not-allowed pointer-events-none">
+      </div>
+      <div>
+        <label class="sc-label">動作類型</label>
+        <select id="log-action" class="sc-input">
+          <option value="use">使用（扣除）</option>
+          <option value="discard">報廢 / 丟棄（扣除）</option>
+          <option value="lend">借出（扣除）</option>
+          <option value="adjust">庫存校正（可正可負）</option>
+          <option value="return">還入 / 調撥入庫（增加）</option>
+          <option value="note">備註紀錄</option>
+        </select>
+      </div>
+    </div>
+    <div class="grid grid-cols-2 gap-3">
+      <div>
+        <label class="sc-label">操作人 <span class="text-red-400">*</span></label>
+        <select id="log-operator" class="sc-input">
+          <option value="">請選擇人員</option>
+        </select>
+      </div>
+      <div>
+        <label class="sc-label">原因分類 <span class="text-xs text-slate-400 font-normal">（選填）</span></label>
+        <select id="log-reason-preset" class="sc-input" onchange="applyReasonPreset(this.value)">
+          <option value="">— 選擇原因 —</option>
+          <option>打破/損毀</option>
+          <option>效能不佳報廢</option>
+          <option>樣品試用</option>
+          <option>正常消耗</option>
+          <option>其他</option>
+        </select>
+      </div>
+    </div>
+    <div>
+      <label class="sc-label">備註 <span class="text-xs text-slate-400 font-normal">（選填）</span></label>
+      <input id="log-note" type="text" class="sc-input" placeholder="如：批號開始使用，OPU 日使用">
+    </div>
+  </div>
+  <div class="px-5 pb-8 pt-2 flex gap-3">
+    <button onclick="closeLogModal()" class="flex-1 py-3 border border-slate-200 text-slate-600 font-semibold rounded-xl text-sm hover:bg-slate-50">取消</button>
+    <button onclick="submitLog()" class="flex-[2] py-3 bg-primary text-white font-semibold rounded-xl text-sm hover:bg-primary-dark transition-colors">確認記錄</button>
+  </div>
+</div>
+
+<!-- QC CONFIRM MODAL -->
+<div id="qc-modal-overlay" class="hidden fixed inset-0 z-50 flex items-center justify-center" style="background:rgba(0,0,0,.45)">
+  <div class="bg-white rounded-2xl shadow-2xl w-full max-w-sm mx-4 overflow-hidden">
+    <div class="px-5 py-4 border-b border-slate-100">
+      <div class="font-semibold text-slate-800">確認 QC 通過</div>
+      <div id="qc-modal-lot-label" class="text-xs text-slate-400 mt-0.5">批號 —</div>
+    </div>
+    <div class="px-5 py-4 space-y-3">
+      <div>
+        <label class="text-xs font-medium text-slate-500 block mb-1">操作人員</label>
+        <select id="qc-modal-operator" class="w-full text-sm border border-slate-200 rounded-lg px-3 py-2 bg-white focus:outline-none focus:ring-2 focus:ring-primary">
+          <option value="">請選擇人員</option>
+        </select>
+      </div>
+      <div>
+        <label class="text-xs font-medium text-slate-500 block mb-1">QC 日期</label>
+        <input type="date" id="qc-modal-date" class="w-full text-sm border border-slate-200 rounded-lg px-3 py-2 bg-white focus:outline-none focus:ring-2 focus:ring-primary">
+      </div>
+    </div>
+    <div class="px-5 py-3 bg-slate-50 flex justify-end gap-2">
+      <button onclick="closeQcModal()" class="px-4 py-2 text-sm font-medium text-slate-600 border border-slate-200 rounded-lg hover:bg-slate-100">取消</button>
+      <button onclick="confirmQcPassed()" class="px-4 py-2 text-sm font-semibold text-white bg-violet-600 hover:bg-violet-700 rounded-lg">✅ 確認通過</button>
+    </div>
+  </div>
+</div>
+
+<!-- QC REVERT MODAL -->
+<div id="qc-revert-overlay" class="hidden fixed inset-0 z-50 flex items-center justify-center" style="background:rgba(0,0,0,.45)">
+  <div class="bg-white rounded-2xl shadow-2xl w-full max-w-sm mx-4 overflow-hidden">
+    <div class="px-5 py-4 border-b border-slate-100">
+      <div class="font-semibold text-slate-800">復原 QC 狀態</div>
+      <div id="qc-revert-lot-label" class="text-xs text-slate-400 mt-0.5">批號 —</div>
+    </div>
+    <div class="px-5 py-4 space-y-3">
+      <div>
+        <label class="text-xs font-medium text-slate-500 block mb-1">操作人員 <span class="text-red-400">*</span></label>
+        <select id="qc-revert-operator" class="w-full text-sm border border-slate-200 rounded-lg px-3 py-2 bg-white focus:outline-none focus:ring-2 focus:ring-primary">
+          <option value="">請選擇人員</option>
+        </select>
+      </div>
+      <div>
+        <label class="text-xs font-medium text-slate-500 block mb-1">復原原因 <span class="text-red-400">*</span></label>
+        <input type="text" id="qc-revert-reason" placeholder="例：廠商錯誤、批號填寫有誤…"
+          class="w-full text-sm border border-slate-200 rounded-lg px-3 py-2 bg-white focus:outline-none focus:ring-2 focus:ring-primary placeholder-slate-400">
+      </div>
+    </div>
+    <div class="px-5 py-3 bg-slate-50 flex justify-end gap-2">
+      <button onclick="closeRevertQcModal()" class="px-4 py-2 text-sm font-medium text-slate-600 border border-slate-200 rounded-lg hover:bg-slate-100">取消</button>
+      <button onclick="confirmRevertQc()" class="px-4 py-2 text-sm font-semibold text-white bg-amber-600 hover:bg-amber-700 rounded-lg">↩ 確認復原</button>
+    </div>
+  </div>
+</div>
+
+<!-- ITEM DETAIL DRAWER -->
+<div id="drawer-overlay" onclick="closeDrawer()"></div>
+<div id="item-drawer">
+  <div id="drawer-header">
+    <div class="flex items-start justify-between gap-2">
+      <div>
+        <div class="font-semibold text-slate-800 text-base leading-tight" id="drawer-product-name">—</div>
+        <div class="text-xs text-slate-400 mt-0.5" id="drawer-product-vendor">—</div>
+      </div>
+      <button onclick="closeDrawer()" class="w-8 h-8 flex-shrink-0 flex items-center justify-center rounded-lg text-slate-400 hover:bg-slate-100">
+        <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"/></svg>
+      </button>
+    </div>
+    <div class="flex items-center flex-wrap gap-3 mt-3" id="drawer-stock-row"></div>
+  </div>
+  <div id="drawer-body">
+    <div id="drawer-sparkline"></div>
+    <div class="dw-section">批號 / 效期 <span class="info-tip" data-tip="批號明細依最新進貨與備盤推算，可能與盤點總數略有落差" style="font-size:12px">ℹ️</span></div>
+    <div style="max-height:160px;overflow-y:auto;border-radius:8px;border:1px solid #F1F5F9">
+      <table class="dw-lot-tbl" style="border:none"><tbody id="drawer-lot-tbody"></tbody></table>
+    </div>
+    <div class="dw-section mt-5">最近 6 筆異動紀錄</div>
+    <div id="drawer-changelog"></div>
+  </div>
+</div>
+
+<div id="toast"></div>
+
+<script src="https://unpkg.com/html5-qrcode@2.3.8/html5-qrcode.min.js"></script>
+<script src="shared.js?v=24"></script>
+<script>
+const STATUS_ORDER = { crit:0, warn:1, ok:2, none:3 };
+
+// ── 人員名單（先用 shared.js 內建預設，Firebase ready 後嘗試改用 staff_config；本頁人員選單是動態產生，故不需要 repaint 函式）──
+let EFFECTIVE_STAFF_LIST = (typeof STAFF_LIST !== 'undefined' ? STAFF_LIST : []);
+async function resolveStaffList() {
+  try {
+    const rows = await window._fb?.getStaffConfig?.();
+    if (!rows || !rows.length) return;
+    EFFECTIVE_STAFF_LIST = rows.filter(r => r.active !== false)
+      .sort((a, b) => (a.sortOrder ?? 0) - (b.sortOrder ?? 0))
+      .map(r => r.name);
+  } catch (e) {
+    console.warn('[resolveStaffList] 讀取 staff_config 失敗，使用程式內建預設', e);
+  }
+}
+if (window.__fbDone) resolveStaffList();
+else window.addEventListener('fb-ready', resolveStaffList, { once: true });
+
+// ════════════════════════════════
+// STATE
+// ════════════════════════════════
+let sortMode      = 'group';
+let clFilter      = '';
+let cachedData    = null;
+let productInfoCache = {};
+let kpiFilter     = null;
+let searchQuery   = '';
+let _currentDisplayChangelog = null;
+let tableRangeDays = 30;
+
+// ════════════════════════════════
+// HELPERS
+// ════════════════════════════════
+function todayStr() { const d = new Date(); return d.getFullYear() + '-' + String(d.getMonth()+1).padStart(2,'0') + '-' + String(d.getDate()).padStart(2,'0'); }
+function thisMonth() { return todayStr().slice(0,7); }
+
+function uid() { return Date.now().toString(36) + Math.random().toString(36).slice(2,7); }
+function getLocalYMD(isoStr) { if (!isoStr) return ''; const d = new Date(isoStr); return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`; }
+
+function fmtTs(isoStr) {
+  if (!isoStr) return '—';
+  const d = new Date(isoStr);
+  const MM = String(d.getMonth()+1).padStart(2,'0');
+  const DD = String(d.getDate()).padStart(2,'0');
+  const hh = String(d.getHours()).padStart(2,'0');
+  const mm = String(d.getMinutes()).padStart(2,'0');
+  return `${d.getFullYear()}-${MM}-${DD} ${hh}:${mm}`;
+}
+
+// 解析備盤 note「備盤剩餘 X mL，未開封 N 瓶」
+function parseBeipanNote(note) {
+  const m = (note||'').match(/備盤剩餘\s*([\d.]+)\s*mL[，,]未開封\s*(\d+)\s*瓶/);
+  if (!m) return null;
+  return { remaining: parseFloat(m[1]), unopened: parseInt(m[2]) };
+}
+function beipanToBottles(entry) {
+  const p = parseBeipanNote(entry.note);
+  if (!p) return null;
+  return p.unopened;
+}
+
+// ════════════════════════════════
+// DATA LOADING
+// ════════════════════════════════
+async function loadData() {
+  const ls = k => { try { return JSON.parse(localStorage.getItem(k) || 'null'); } catch(e) { return null; } };
+  const ninetyDaysAgo = new Date();
+  ninetyDaysAgo.setDate(ninetyDaysAgo.getDate() - 90);
+  ninetyDaysAgo.setHours(0, 0, 0, 0);
+  const [jinhuo, pandian, pandianHistory, beipan, orderHistory, changelog] = await Promise.all([
+    window._fb.getJinhuoRecords().catch(() => ls('jinhuo-records') || []),
+    window._fb.getLatestPandian().catch(() => ls('pandian-result')),
+    window._fb.getPandianHistory().catch(() => ls('pandian-history') || []),
+    window._fb.getLatestBeipan().catch(() => {
+      const stored = ls('beipan-result');
+      return Array.isArray(stored)
+        ? (stored.sort((a, b) => (b.date || '').localeCompare(a.date || ''))[0] || null)
+        : stored;
+    }),
+    window._fb.getOrders().catch(() => ls('order-history') || []),
+    window._fb.getKucunChangelogByRange(ninetyDaysAgo.toISOString(), new Date().toISOString()).catch(() => ls('kucun-changelog') || []),
+  ]);
+  try {
+    localStorage.setItem('jinhuo-records',  JSON.stringify(jinhuo       || []));
+    localStorage.setItem('pandian-history', JSON.stringify(pandianHistory|| []));
+    localStorage.setItem('order-history',   JSON.stringify(orderHistory  || []));
+    const clTrimmed = (changelog || []).slice(-500);
+    localStorage.setItem('kucun-changelog', JSON.stringify(clTrimmed));
+    if (pandian) localStorage.setItem('pandian-result', JSON.stringify(pandian));
+    if (beipan)  localStorage.setItem('beipan-result',  JSON.stringify(beipan));
+  } catch(e) {}
+  return {
+    jinhuo:        jinhuo        || [],
+    pandian:       pandian       || null,
+    pandianHistory:pandianHistory|| [],
+    beipan:        beipan        || null,
+    order:         orderHistory?.[0] || null,
+    orderHistory:  orderHistory  || [],
+    changelog:     changelog     || [],
+  };
+}
+
+function saveChangelog(cl) { localStorage.setItem('kucun-changelog', JSON.stringify(cl.slice(-500))); }
+
+// ════════════════════════════════
+// PRODUCT INFO CALCULATION
+// ════════════════════════════════
+// calcProductInfo 已搬到 shared.js（純函數，供 kucun.html 與 order.html 共用）
+
+// ── 期間估計用量：優先用近 30 天滾動用量，非備盤試劑/耗材退到盤點多期平均（見 shared.js calcMonthlyUsage）──
+// 舊算法是兩次盤點/備盤的快照差值 ÷ 間隔天數，間隔天數不固定、易被單一離群值放大；
+// changelog 逐日消耗紀錄只有走備盤流程的品項才有，非備盤試劑/耗材（PVP、Top tips……）改用
+// calcPandianDeltaUsage 的多期盤點平均，兩者由 calcMonthlyUsage 統一包裝。
+function calcEstUsage(productId, pandianHistory, beipanResult, jinhuoRecs, changelog) {
+  const product = PRODUCT_MAP[productId];
+  if (!product) return { usage: null, label: '—' };
+  const r = calcMonthlyUsage(product, { changelog, jinhuo: jinhuoRecs, pandianHistory });
+  return { usage: r.monthlyUsage > 0 ? r.monthlyUsage : null, label: r.label };
+}
+
+// ════════════════════════════════
+// KPI
+// ════════════════════════════════
+function calcKPIs() {
+  let shortageCount = 0, expiringCount = 0, pendingCount = 0, pendingQCCount = 0, disposalCount = 0;
+  PRODUCTS.forEach(p => {
+    const info = productInfoCache[p.id];
+    if (!info) return;
+    if (!p.paused && info.target !== null && info.stockNum !== null && info.stockNum < info.target) shortageCount++;
+    info.lots.forEach(lot => {
+      const d = daysBetween(lot.expiry);
+      if (d !== null && d >= 0 && d <= info.orangeDays) expiringCount++;
+      if (d !== null && d < 0 && (lot.qty || 0) > 0) disposalCount++;
+    });
+    if (info.pending > 0) pendingCount++;
+  });
+  (cachedData?.jinhuo || []).forEach(r => {
+    if (!r.isVoided && r.qcStatus === 'pending') pendingQCCount++;
+  });
+  return { shortageCount, expiringCount, pendingCount, pendingQCCount, disposalCount };
+}
+
+function renderKPIs() {
+  const kpis = calcKPIs();
+  document.getElementById('kpi-shortage-num').textContent = kpis.shortageCount;
+  document.getElementById('kpi-expiring-num').textContent = kpis.expiringCount;
+  document.getElementById('kpi-expiring-label').textContent = `${GLOBAL_SETTINGS.orangeDays} 天內即將過期`;
+  document.getElementById('kpi-pending-num').textContent  = kpis.pendingCount;
+  document.getElementById('kpi-qc-num').textContent       = kpis.pendingQCCount;
+  document.getElementById('kpi-disposal-num').textContent = kpis.disposalCount;
+  const hasAlert = kpis.shortageCount > 0 || kpis.expiringCount > 0
+                || kpis.pendingCount > 0   || kpis.pendingQCCount > 0
+                || kpis.disposalCount > 0;
+  document.getElementById('kpi-section').classList.toggle('hidden', !hasAlert);
+}
+
+function setKpiFilter(f) {
+  kpiFilter = (kpiFilter === f) ? null : f;
+  ['shortage','expiring','pending','qc','disposal'].forEach(k => {
+    document.getElementById(`kpi-${k}`)?.classList.toggle('active', kpiFilter === k);
+  });
+  const bar = document.getElementById('kpi-filter-bar');
+  bar?.classList.toggle('hidden', !kpiFilter);
+  const LABELS = { shortage:'缺貨警示', expiring:'效期危急', pending:'待收貨', qc:'待 QC', disposal:'待報廢' };
+  if (kpiFilter) document.getElementById('kpi-filter-label').textContent = LABELS[kpiFilter] || kpiFilter;
+  if (cachedData) {
+    renderInventoryTable(cachedData);
+    if (kpiFilter) {
+      const el = document.getElementById('inv-wrap-outer');
+      if (el) {
+        const y = el.getBoundingClientRect().top + window.scrollY - 70;
+        window.scrollTo({ top: y, behavior: 'smooth' });
+      }
+    }
+  }
+}
+
+function handleSearch(val) {
+  searchQuery = val.trim();
+  if (cachedData) renderInventoryTable(cachedData);
+}
+
+// ════════════════════════════════
+// BUILD CHANGELOG COLUMNS
+// ════════════════════════════════
+function setTableRange(n) {
+  tableRangeDays = n;
+  if (cachedData) renderInventoryTable(cachedData);
+}
+
+function buildChangelogCols(changelog) {
+  // 以「日期（YYYY-MM-DD）+ 來源」為 key 合併，同一天備盤 = 一欄
+  const cutoff = new Date(); cutoff.setDate(cutoff.getDate() - tableRangeDays);
+  const cutoffStr = getLocalYMD(cutoff.toISOString());
+  const entries = [...(changelog||[])].filter(e => getLocalYMD(e.ts) >= cutoffStr).sort((a,b) => (a.ts||'').localeCompare(b.ts||''));
+  const groupMap = {};
+  const groupOrder = [];
+  entries.forEach(e => {
+    const dateStr = getLocalYMD(e.ts); // YYYY-MM-DD（本機時區）
+    const key = `${dateStr}|${e.source||'manual'}`;
+    if (!groupMap[key]) {
+      groupMap[key] = { key, date:dateStr, source:e.source||'manual', ts:e.ts, entries:[] };
+      groupOrder.push(key);
+    }
+    groupMap[key].entries.push(e);
+  });
+  const groups = groupOrder.map(k => groupMap[k]);
+
+  const cols = [];
+  let prevYear = null;
+  groups.forEach(g => {
+    const year = new Date(g.ts).getFullYear();
+    if (prevYear !== null && year !== prevYear) {
+      cols.push({ type:'year', year });
+    }
+    prevYear = year;
+    cols.push({ type:'group', group: g });
+  });
+  return cols;
+}
+
+// ════════════════════════════════
+// RENDER: INVENTORY TABLE
+// ════════════════════════════════
+function badgeHtml(status) {
+  if (status === 'crit') return `<span class="badge-crit">🔴 危急</span>`;
+  if (status === 'warn') return `<span class="badge-warn">🟠 注意</span>`;
+  if (status === 'ok')   return `<span class="badge-ok">🟢 充足</span>`;
+  return `<span class="badge-none">⚪ 無資料</span>`;
+}
+// Phase 3：庫存健康度／批號效期已在 calcProductInfo() 拆成獨立指標，這兩個 badge 專供詳情抽屜使用
+// （主表格「狀態」欄維持用上面合併版的 badgeHtml(info.status)，避免既有欄寬要大改）
+function stockBadgeHtml(status) {
+  if (status === 'crit') return `<span class="badge-crit">🔴 缺貨</span>`;
+  if (status === 'warn') return `<span class="badge-warn">🟠 庫存偏低</span>`;
+  if (status === 'ok')   return `<span class="badge-ok">🟢 庫存充足</span>`;
+  return `<span class="badge-none">⚪ 無資料</span>`;
+}
+function expiryBadgeHtml(status) {
+  if (status === 'crit') return `<span class="badge-crit">🔴 即將到期</span>`;
+  if (status === 'warn') return `<span class="badge-warn">🟠 效期注意</span>`;
+  if (status === 'ok')   return `<span class="badge-ok">🟢 效期正常</span>`;
+  return `<span class="badge-none">⚪ 無批號</span>`;
+}
+
+function getSortedProducts(data) {
+  const products = PRODUCTS.filter(p => !p.hidden);
+  if (sortMode === 'vendor') {
+    return products.sort((a,b) => a.vendor.localeCompare(b.vendor,'zh-TW') || a.name.localeCompare(b.name,'zh-TW'));
+  }
+  if (sortMode === 'status') {
+    return products.sort((a,b) => {
+      const ia = productInfoCache[a.id] || calcProductInfo(a, data);
+      const ib = productInfoCache[b.id] || calcProductInfo(b, data);
+      return (STATUS_ORDER[ia.status]??3) - (STATUS_ORDER[ib.status]??3);
+    });
+  }
+  return products;
+}
+
+function renderInventoryTable(data) {
+  productInfoCache = {};
+  // Pre-calculate ALL product info (needed for KPI cards and filter)
+  const allProducts = getSortedProducts(data);
+  allProducts.forEach(p => { productInfoCache[p.id] = calcProductInfo(p, data); });
+
+  // Apply search + KPI filters
+  let products = allProducts;
+  if (searchQuery) {
+    const q = searchQuery.toLowerCase();
+    products = products.filter(p => p.name.toLowerCase().includes(q) || p.vendor.toLowerCase().includes(q));
+  }
+  if (kpiFilter === 'shortage') {
+    products = products.filter(p => {
+      const i = productInfoCache[p.id];
+      return i.target !== null && i.stockNum !== null && i.stockNum < i.target;
+    });
+  } else if (kpiFilter === 'expiring') {
+    products = products.filter(p => {
+      const info = productInfoCache[p.id];
+      return info.lots.some(l => { const d = daysBetween(l.expiry); return d !== null && d >= 0 && d <= info.orangeDays; });
+    });
+  } else if (kpiFilter === 'pending') {
+    products = products.filter(p => productInfoCache[p.id].pending > 0);
+  } else if (kpiFilter === 'qc') {
+    products = products.filter(p =>
+      (cachedData?.jinhuo || []).some(r =>
+        r.productId === p.id && !r.isVoided && r.qcStatus === 'pending'
+      )
+    );
+  } else if (kpiFilter === 'disposal') {
+    products = products.filter(p =>
+      (productInfoCache[p.id]?.lots || []).some(l => {
+        const d = daysBetween(l.expiry);
+        return d !== null && d < 0 && (l.qty || 0) > 0;
+      })
+    );
+  }
+  const cols = buildChangelogCols(data.changelog);
+  const totalCols = 4 + cols.length + 2;
+
+  // ── Header row ──
+  const tooltipText = '走備盤流程的品項：加總 changelog 中近 30 天的每日消耗紀錄\n非備盤試劑/耗材：改用近 90 天內多次盤點差值的平均換算';
+  let theadHtml = `
+    <th class="sl sl-0">品項</th>
+    <th class="sl sl-1">庫存</th>
+    <th class="sl sl-2">狀態</th>
+    <th class="sl sl-3">待收貨</th>
+  `;
+  cols.forEach(col => {
+    if (col.type === 'year') {
+      theadHtml += `<th class="year-sep"><span class="year-sep-inner">${col.year}年</span></th>`;
+    } else {
+      const g = col.group;
+      const d = new Date(g.ts);
+      const M = d.getMonth()+1, D = d.getDate();
+      const srcShort = { jinhuo:'進', beipan:'備', pandian:'盤', order:'訂', manual:'手', void:'廢' };
+      const srcCls = `src-${g.source}`;
+      const srcLbl = srcShort[g.source] || '?';
+      const colDate2 = g.ts.slice(0, 10);
+      const colF2    = {jinhuo:'jinhuo:receive',beipan:'beipan',pandian:'pandian',order:'order',manual:'manual'}[g.source] || '';
+      theadHtml += `<th class="ev-col" style="padding:7px 6px;cursor:pointer" title="${colDate2} — 點擊篩選日誌" onclick="drillDownChangelog('${colDate2}','${colF2}')">
+        <div class="font-bold text-slate-600">${M}/${D}</div>
+        <span class="src-badge ${srcCls}" style="margin-top:2px;font-size:10px">${srcLbl}</span>
+      </th>`;
+    }
+  });
+  theadHtml += '<th style="width:100%;min-width:20px;border-bottom:2px solid #E2E4F4"></th>';
+  theadHtml += `<th class="sr-1" style="padding:10px 8px">期間估計用量 <span class="info-tip" data-tip="${tooltipText}" style="font-size:14px">ℹ️</span></th>`;
+  theadHtml += `<th class="sr" style="padding:10px 8px">預計可撐天數 <span class="info-tip" data-tip="公式：目前庫存 ÷ 近 30 天日均消耗量" style="font-size:14px">ℹ️</span></th>`;
+  document.getElementById('inv-thead').innerHTML = `<tr>${theadHtml}</tr>`;
+
+  // ── Body rows ──
+  const tbodyRows = [];
+  let lastGroupKey = null;
+
+  products.forEach(p => {
+    const info = productInfoCache[p.id];
+
+    const groupKey = sortMode === 'group' ? p.group : sortMode === 'vendor' ? p.vendor : null;
+    if (groupKey && groupKey !== lastGroupKey) {
+      lastGroupKey = groupKey;
+      const midSpan = cols.length + 1;
+      tbodyRows.push(`<tr class="group-row">
+        <td class="sl sl-0">${groupKey}</td>
+        <td class="sl sl-1"></td>
+        <td class="sl sl-2"></td>
+        <td class="sl sl-3"></td>
+        <td colspan="${midSpan}"></td>
+        <td class="sr-1"></td>
+        <td class="sr"></td>
+      </tr>`);
+    }
+
+    const stockCell = info.stockDisplay
+      ? `<div class="font-semibold text-slate-700 text-sm tabular">${info.stockDisplay}</div>`
+      : `<span class="text-slate-300 text-sm">—</span>`;
+    const pendingCell = info.pending > 0
+      ? `<span class="badge-transit">🔵 ${info.pending} ${p.unit}</span>`
+      : `<span class="text-slate-300 text-sm">—</span>`;
+
+    let midCells = '';
+    cols.forEach(col => {
+      if (col.type === 'year') {
+        midCells += `<td class="year-sep"></td>`;
+      } else {
+        const g = col.group;
+        const matched = g.entries.filter(e => e.productId === p.id);
+        if (matched.length > 0) {
+          let qtyHtml = '';
+          const S = 'font-size:11px;font-weight:600;margin-top:2px';
+          if (g.source === 'pandian') {
+            const latestEntry = [...matched].sort((a, b) => (b.ts || '').localeCompare(a.ts || ''))[0];
+            const pandianQty = latestEntry?.qty ?? latestEntry?.qtyDelta ?? 0;
+            const pandianUnit = latestEntry?.unit || '瓶';
+            qtyHtml = `<div style="${S};color:#059669">= ${fmtNum(pandianQty)} ${pandianUnit}</div>`;
+          } else if (g.source === 'beipan') {
+            const totalOpened = matched.reduce((s, e) => s + (e.bottlesOpened || 0), 0);
+            if (totalOpened > 0) {
+              qtyHtml = `<div style="${S};color:#DC2626">-${totalOpened} 瓶</div>`;
+            }
+            // bottlesOpened === 0 → 灰點（不顯示 mL）
+          } else if (g.source === 'order') {
+            const totalQty = matched.reduce((s, e) => s + (e.qtyDelta ?? e.qty ?? 0), 0);
+            if (totalQty !== 0) {
+              qtyHtml = `<div style="${S};color:#94A3B8">${fmtNum(Math.abs(totalQty))}</div>`;
+            }
+          } else if (g.source === 'jinhuo') {
+            const totalQty = matched.reduce((s, e) => s + (e.qtyDelta ?? e.qty ?? 0), 0);
+            if (totalQty !== 0) {
+              const sign = totalQty > 0 ? '+' : '-';
+              const clr  = totalQty > 0 ? '#2563EB' : '#DC2626';
+              qtyHtml = `<div style="${S};color:${clr}">${sign}${fmtNum(Math.abs(totalQty))}</div>`;
+            }
+          } else {
+            // manual / fallback
+            const hasQcPass   = matched.some(e => e.action === 'qc_pass');
+            const hasQcRevert = matched.some(e => e.action === 'qc_revert');
+            const totalQty = matched.reduce((s, e) => s + (e.qtyDelta ?? e.qty ?? 0), 0);
+            if (hasQcPass) {
+              qtyHtml = `<div style="${S};color:#059669">QC✓</div>`;
+            } else if (hasQcRevert) {
+              qtyHtml = `<div style="${S};color:#D97706">QC↩</div>`;
+            } else if (totalQty !== 0) {
+              const sign = totalQty > 0 ? '+' : '-';
+              const clr  = totalQty > 0 ? '#2563EB' : '#DC2626';
+              qtyHtml = `<div style="${S};color:${clr}">${sign}${fmtNum(Math.abs(totalQty))}</div>`;
+            }
+          }
+          midCells += `<td class="ev-col" style="vertical-align:middle;padding:8px 4px">${qtyHtml || '<span style="font-size:10px;color:#CBD5E1">·</span>'}</td>`;
+        } else {
+          midCells += `<td class="ev-col" style="vertical-align:middle;padding:8px 4px"></td>`;
+        }
+      }
+    });
+    midCells += '<td style="width:100%"></td>';
+
+    const est = calcEstUsage(p.id, data.pandianHistory, data.beipan, data.jinhuo, data.changelog);
+    let estCell;
+    if (est.usage !== null) {
+      const labelCls = est.label === '近 30 天' ? 'text-violet-600' : 'text-violet-400';
+      estCell = `<div class="font-semibold ${labelCls} text-sm tabular">${Math.ceil(est.usage)} ${p.unit}</div>
+        <div class="text-xs text-slate-400 mt-0.5">${est.label}</div>`;
+    } else {
+      estCell = `<span class="text-slate-300 text-sm">—</span>`;
+    }
+
+    const doi = calcDoI(p.id, data);
+    const doiCell = doi !== null
+      ? `<div class="font-semibold text-slate-700 text-sm tabular">≈ ${doi} 天</div>`
+      : `<span class="text-slate-300 text-sm">—</span>`;
+
+    const pausedStyle = p.paused ? 'background:#F8F8F8;opacity:0.6;' : '';
+    const pausedName  = p.paused ? `${p.name}<span style="margin-left:6px;font-size:10px;color:#94A3B8;font-weight:400">暫停進貨</span>` : p.name;
+    tbodyRows.push(`<tr style="${pausedStyle}" onmousedown="this._downX=event.pageX" onclick="if(Math.abs(event.pageX-this._downX)<5)openDrawer('${p.id}')">
+      <td class="sl sl-0"><div class="font-semibold text-slate-800 text-sm">${pausedName}</div></td>
+      <td class="sl sl-1">${stockCell}</td>
+      <td class="sl sl-2">${p.paused ? '<span class="badge-none" style="color:#CBD5E1">—</span>' : badgeHtml(info.status)}</td>
+      <td class="sl sl-3">${pendingCell}</td>
+      ${midCells}
+      <td class="sr-1" style="padding:10px 8px">${estCell}</td>
+      <td class="sr" style="padding:10px 8px">${doiCell}</td>
+    </tr>`);
+  });
+
+  document.getElementById('inv-tbody').innerHTML = tbodyRows.join('');
+  requestAnimationFrame(() => {
+    initScrollSync();
+    initDragScroll();
+    const wrap   = document.getElementById('inv-wrap');
+    const mirror = document.getElementById('inv-mirror');
+    if (wrap)   wrap.scrollLeft   = wrap.scrollWidth;
+    if (mirror) mirror.scrollLeft = mirror.scrollWidth;
+  });
+}
+
+// ════════════════════════════════
+// EXPORT CSV — 庫存快照（上方總表當前狀態）
+// ════════════════════════════════
+function exportCSV() {
+  if (!cachedData) { showToast('尚無資料，請先載入'); return; }
+  const STATUS_ZH = { crit:'危急', warn:'注意', ok:'充足', none:'無資料' };
+  const header = ['品項分類','品項名稱','廠商','目前庫存','狀態','庫存健康度','批號效期','待收貨數量','預計可撐天數','期間估計用量'];
+  const rows = PRODUCTS.map(p => {
+    const info = productInfoCache[p.id] || calcProductInfo(p, cachedData);
+    const cat = p.group || '試劑';
+    const stock  = info.stockDisplay || '—';
+    const status = STATUS_ZH[info.status] || '—';
+    const stockStatus  = STATUS_ZH[info.stockStatus] || '—';
+    const expiryStatus = STATUS_ZH[info.expiryStatus] || '—';
+    const pending = info.pending > 0 ? `${info.pending} ${p.unit}` : '—';
+    const doi = calcDoI(p.id, cachedData);
+    const daysStr = doi !== null ? `≈ ${doi} 天` : '—';
+    const est = calcEstUsage(p.id, cachedData.pandianHistory, cachedData.beipan, cachedData.jinhuo, cachedData.changelog);
+    const estStr = est.usage !== null ? `${est.usage} ${p.unit}（${est.label}）` : '—';
+    return [cat, p.name, p.vendor, stock, status, stockStatus, expiryStatus, pending, daysStr, estStr]
+      .map(v => `"${String(v).replace(/"/g,'""')}"`).join(',');
+  });
+  const now = new Date();
+  const ymd = `${now.getFullYear()}${String(now.getMonth()+1).padStart(2,'0')}${String(now.getDate()).padStart(2,'0')}`;
+  const hm  = `${String(now.getHours()).padStart(2,'0')}${String(now.getMinutes()).padStart(2,'0')}`;
+  const rptTime = `${now.getFullYear()}/${String(now.getMonth()+1).padStart(2,'0')}/${String(now.getDate()).padStart(2,'0')} ${String(now.getHours()).padStart(2,'0')}:${String(now.getMinutes()).padStart(2,'0')}`;
+  const infoRow = `"報表產生時間：${rptTime}，報表產生人：（未指定）"`;
+  const csvContent = '﻿' + [infoRow, '', header.join(','), ...rows].join('\r\n');
+  const blob = new Blob([csvContent], { type:'text/csv;charset=utf-8;' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url; a.download = `${CLINIC_NAME}_庫存快照_${ymd}_${hm}.csv`;
+  document.body.appendChild(a); a.click();
+  document.body.removeChild(a); URL.revokeObjectURL(url);
+  showToast(`已匯出 ${PRODUCTS.length} 品項庫存快照`);
+}
+
+// EXPORT CSV — 異動日誌（下方 changelog，套用篩選條件）
+// ════════════════════════════════
+function exportChangelogCSV() {
+  const cl = _currentDisplayChangelog || cachedData?.changelog || JSON.parse(localStorage.getItem('kucun-changelog') || '[]');
+  if (!cl.length) { showToast('尚無資料可匯出'); return; }
+  const from = document.getElementById('cl-date-from')?.value || '';
+  const to   = document.getElementById('cl-date-to')?.value   || '';
+  let filtered = cl.filter(e => matchesCLFilter(e, clFilter));
+  if (from) filtered = filtered.filter(e => getLocalYMD(e.ts) >= from);
+  if (to)   filtered = filtered.filter(e => getLocalYMD(e.ts) <= to);
+  if (!filtered.length) { showToast('篩選範圍內無資料'); return; }
+  const sorted = [...filtered].sort((a,b) => (a.ts||'').localeCompare(b.ts||''));
+  const header = ['日期','時間','來源','操作','品項','批號','效期','數量','單位','操作人','備註'];
+  const SRC_ZH = { jinhuo:'進貨', beipan:'備盤', pandian:'盤點', order:'訂貨', manual:'手動', void:'作廢' };
+  const ACT_ZH = { receive:'收貨', void:'作廢', edit:'修改', beipan:'備盤更新', pandian:'盤點更新', use:'使用', discard:'報廢', adjust:'庫存校正', lend:'借出', return:'還入/調撥入庫', return_new_lot:'還入/調撥(新批號)', note:'備註', order:'訂貨更新', qc_pass:'QC通過', qc_revert:'QC復原' };
+  const rows = sorted.map(e => {
+    const d = new Date(e.ts);
+    const dateStr = `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`;
+    const timeStr = `${String(d.getHours()).padStart(2,'0')}:${String(d.getMinutes()).padStart(2,'0')}`;
+    const p = PRODUCT_MAP[e.productId];
+    return [
+      dateStr, timeStr,
+      SRC_ZH[e.source] || e.source || '',
+      ACT_ZH[e.action] || e.action || '',
+      p?.name || e.productName || e.productId || '',
+      e.lotNumber || '', e.expiryDate || '',
+      e.qtyDelta ?? e.qty ?? '',
+      e.unit || '', e.operator || '', e.note || '',
+    ].map(v => `"${String(v).replace(/"/g,'""')}"`).join(',');
+  });
+  const now = new Date();
+  const ymd = `${now.getFullYear()}${String(now.getMonth()+1).padStart(2,'0')}${String(now.getDate()).padStart(2,'0')}`;
+  const hm  = `${String(now.getHours()).padStart(2,'0')}${String(now.getMinutes()).padStart(2,'0')}`;
+  const rptTime = `${now.getFullYear()}/${String(now.getMonth()+1).padStart(2,'0')}/${String(now.getDate()).padStart(2,'0')} ${String(now.getHours()).padStart(2,'0')}:${String(now.getMinutes()).padStart(2,'0')}`;
+  const infoRow = `"報表產生時間：${rptTime}，報表產生人：（未指定）"`;
+  const csvContent = '﻿' + [infoRow, '', header.join(','), ...rows].join('\r\n');
+  const blob = new Blob([csvContent], { type:'text/csv;charset=utf-8;' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url; a.download = `${CLINIC_NAME}_異動日誌_${ymd}_${hm}.csv`;
+  document.body.appendChild(a); a.click();
+  document.body.removeChild(a); URL.revokeObjectURL(url);
+  showToast(`已匯出 ${sorted.length} 筆異動日誌`);
+}
+
+// ════════════════════════════════
+// RENDER: CHANGELOG (Accordion)
+// ════════════════════════════════
+const SRC_LABEL  = { jinhuo:'進貨', beipan:'備盤', pandian:'盤點', order:'訂貨', manual:'手動', void:'作廢' };
+const ACTION_LABEL = { receive:'收貨', void:'作廢', edit:'修改', pandian:'盤點更新', beipan:'備盤更新', use:'使用', discard:'報廢', adjust:'庫存校正', lend:'借出', return:'還入/調撥入庫', return_new_lot:'還入/調撥(新批號)', note:'備註', order:'訂貨更新', qc_pass:'QC通過', qc_revert:'QC復原' };
+const GRP_LABEL  = { jinhuo:'進貨批次', beipan:'備盤更新', pandian:'盤點更新', order:'訂貨送出', manual:'手動記錄', void:'作廢記錄' };
+
+function renderChangelog(data) {
+  const cl = _currentDisplayChangelog || data.changelog || [];
+  const from = document.getElementById('cl-date-from')?.value || '';
+  const to   = document.getElementById('cl-date-to')?.value   || '';
+
+  let filtered = cl.filter(e => matchesCLFilter(e, clFilter));
+  if (from) filtered = filtered.filter(e => getLocalYMD(e.ts) >= from);
+  if (to)   filtered = filtered.filter(e => getLocalYMD(e.ts) <= to);
+
+  const clCount = parseInt(document.getElementById('cl-count-select')?.value || '30', 10);
+
+  // 先全部排序，分組所有條目，最後才切群組數（避免切條目後群組數偏少）
+  const allSorted = [...filtered].sort((a,b) => (b.ts||'').localeCompare(a.ts||''));
+  const groups = [];
+  const groupMap = {};
+  allSorted.forEach(e => {
+    const key = `${e.ts||''}|${e.source||'manual'}`;
+    if (!groupMap[key]) {
+      groupMap[key] = { key, ts: e.ts, source: e.source, entries: [], operator: e.operator || '' };
+      groups.push(groupMap[key]);
+    }
+    if (!groupMap[key].operator && e.operator) groupMap[key].operator = e.operator;
+    groupMap[key].entries.push(e);
+  });
+  const displayGroups = groups.slice(0, clCount);
+
+  document.getElementById('cl-count').textContent =
+    cl.length > 0 ? `共 ${cl.length} 筆${filtered.length < cl.length ? `（篩選後 ${filtered.length} 筆）` : ''}（畫面顯示 ${displayGroups.length} 批操作）` : '';
+
+  const empty = document.getElementById('cl-empty');
+  const table = document.getElementById('cl-table');
+
+  if (!displayGroups.length) {
+    empty.classList.remove('hidden');
+    table.classList.add('hidden');
+    return;
+  }
+  empty.classList.add('hidden');
+  table.classList.remove('hidden');
+
+  const rows = displayGroups.map((g, gi) => {
+    const gid = `cl-g-${gi}`;
+    const src = g.source || 'manual';
+    const srcCls = `src-${src}`;
+    const srcLbl = SRC_LABEL[src] || src;
+    const grpLbl = GRP_LABEL[src] || ACTION_LABEL[g.entries[0]?.action] || src;
+    const opHtml = g.operator ? `<span class="text-slate-400 text-xs ml-2">👤 ${g.operator}</span>` : '';
+    const cnt = g.entries.length;
+
+    const expandHtml = buildExpandRows(g.entries, src);
+
+    return `<tr class="cl-group-row" data-gid="${gid}" onclick="toggleCLGroup('${gid}')">
+      <td>
+        <span class="src-badge ${srcCls}">${srcLbl}</span>
+        <span class="text-slate-500 text-xs tabular ml-2">${fmtTs(g.ts)}</span>
+        <span class="text-slate-400 text-xs ml-2">— ${cnt} 項</span>
+        <span id="${gid}-chevron" class="cl-chevron">▸</span>
+      </td>
+      <td class="text-xs text-slate-400">${g.operator || '—'}</td>
+    </tr>
+    <tr id="${gid}" class="hidden cl-expand-wrap">
+      <td colspan="2"><div class="cl-expand-inner">${expandHtml}</div></td>
+    </tr>`;
+  }).join('');
+
+  document.getElementById('cl-tbody').innerHTML = rows;
+}
+
+function cleanNote(note) {
+  if (!note) return '';
+  return note.replace(/[（(]\d{4}-\d{2}-\d{2}[）)]\s*$/, '').trim();
+}
+
+// 4-column grid helper: 品名(140px) | 批號(100px) | 消耗/數量(160px) | 備註(1fr)
+function expandRow4(c1, c2, c3, c4, extraClass) {
+  const cls = extraClass ? `cl-expand-row ${extraClass}` : 'cl-expand-row';
+  return `<div class="${cls}">
+    <span class="font-medium text-slate-700 text-xs">${c1}</span>
+    <span class="font-mono text-xs text-slate-400">${c2 || ''}</span>
+    <span class="text-xs">${c3 || ''}</span>
+    <span class="text-xs text-slate-400">${c4 || ''}</span>
+  </div>`;
+}
+
+function buildExpandRows(entries, src) {
+  return entries.map(e => {
+    const p    = PRODUCT_MAP[e.productId];
+    const name = p?.name || e.productName || e.productId || '—';
+    const qty  = e.qtyDelta ?? e.qty;
+    const unit = e.unit || '瓶';
+    const lot  = e.lotNumber || '';
+    const baseNote = cleanNote(e.note);
+
+    if (src === 'beipan') {
+      let col3 = '';
+      if (e.action === 'adjust') {
+        const sign = (qty != null && qty > 0) ? '+' : '';
+        const adjStr = qty != null ? `${sign}${parseFloat(qty).toFixed(1)} mL` : '';
+        col3 = adjStr ? `<span class="text-violet-600 font-semibold">校正 ${adjStr}</span>` : '';
+      } else {
+        const consumed = qty != null ? Math.abs(parseFloat(qty)) : null;
+        const consumedStr = consumed != null ? `使用 ${consumed.toFixed(1)} mL` : '';
+        const openedStr = (e.bottlesOpened > 0) ? `（開 ${e.bottlesOpened} 瓶）` : '';
+        col3 = consumedStr ? `<span class="text-red-500 font-semibold">${consumedStr}${openedStr}</span>` : '';
+      }
+      const openExpStr = e.openExpiryDate ? `開封後到期 ${e.openExpiryDate}` : '';
+      let noteClean = baseNote.replace(/扣除[\d.]+mL[^；]*[；;]\s*/g, '').trim();
+      const col4 = [noteClean, openExpStr].filter(Boolean).join(' ｜ ') || '—';
+      const lotBadge = lot
+        ? `<code style="background:#EDE9FF;color:#7A75BB;padding:1px 6px;border-radius:4px;font-size:11px;font-weight:600">${lot}</code>`
+        : '—';
+      return expandRow4(name, lotBadge, col3, col4);
+    }
+
+    if (src === 'jinhuo' && e.action === 'receive') {
+      const col3 = qty > 0 ? `<span class="text-emerald-600 font-semibold">+${qty} ${unit}</span>` : '';
+      const expStr = e.expiryDate ? `效期 ${e.expiryDate}` : '';
+      const noteClean = baseNote.replace(/^進貨$/, '').replace(/簽收：[^；]+/g, '').replace(/^[;；\s]+|[;；\s]+$/g, '').trim();
+      const col4 = [expStr, noteClean].filter(Boolean).join('｜') || '—';
+      return expandRow4(name, lot, col3, col4);
+    }
+
+    if (src === 'jinhuo' && e.action === 'void') {
+      const col3 = qty != null ? `<span class="text-red-500 font-semibold">${qty} ${unit}</span>` : '';
+      return expandRow4(name, lot, col3, baseNote || '—');
+    }
+
+    if (src === 'jinhuo' && e.action === 'edit') {
+      return expandRow4(name, lot, '—', baseNote || '—');
+    }
+
+    if (src === 'pandian') {
+      const actualQty = e.qty ?? e.qtyDelta;
+      const col3 = actualQty != null ? `<span class="text-slate-600 font-semibold">${actualQty} ${unit}</span>` : '';
+      const noteClean = baseNote
+        .replace(/盤點[：:]\s*[^（(]+[（(][\d/]+[）)][;；]?\s*/g, '')
+        .replace(/^[;；,，\s]+|[;；,，\s]+$/g, '').trim();
+      return expandRow4(name, '', col3, noteClean || '—');
+    }
+
+    if (src === 'order') {
+      const col3 = qty > 0 ? `訂購 ${qty} ${unit}` : '—';
+      const vendor = e.vendor || (baseNote.match(/廠商[：:]\s*([^；（\s]+)/)?.[1] || '');
+      return expandRow4(
+        `<span class="text-slate-400">${name}</span>`,
+        '',
+        `<span class="text-slate-400 font-medium">${col3}</span>`,
+        `<span class="text-slate-400">${vendor || '—'}</span>`,
+        'order-row'
+      );
+    }
+
+    // manual / fallback
+    const col3 = qty > 0 ? `<span class="text-emerald-600 font-semibold">+${qty} ${unit}</span>`
+               : qty < 0 ? `<span class="text-red-500 font-semibold">${qty} ${unit}</span>` : '';
+    const manualNote = baseNote
+      .replace(/手動記錄(?:使用)?\s*[\d.]+\s*[瓶mL]+/gi, '')
+      .replace(/^[;；,，\s]+|[;；,，\s]+$/g, '').trim();
+    return expandRow4(name, lot, col3, manualNote || '—');
+  }).join('');
+}
+
+function toggleCLGroup(gid) {
+  const row = document.getElementById(gid);
+  if (!row) return;
+  const isOpen = !row.classList.contains('hidden');
+  row.classList.toggle('hidden', isOpen);
+  const chevron = document.getElementById(gid + '-chevron');
+  if (chevron) { chevron.textContent = isOpen ? '▸' : '▾'; chevron.classList.toggle('open', !isOpen); }
+}
+
+async function setCLDateRange(range) {
+  const from = document.getElementById('cl-date-from');
+  const to   = document.getElementById('cl-date-to');
+  if (!from || !to) return;
+  const now  = new Date();
+  const pad  = n => String(n).padStart(2,'0');
+  const ymd  = d => `${d.getFullYear()}-${pad(d.getMonth()+1)}-${pad(d.getDate())}`;
+  if (!range) { from.value = ''; to.value = ''; }
+  else if (range === 'thisMonth') {
+    from.value = `${now.getFullYear()}-${pad(now.getMonth()+1)}-01`;
+    to.value   = ymd(now);
+  } else if (range === 'lastMonth') {
+    const lm = new Date(now.getFullYear(), now.getMonth() - 1, 1);
+    const lme = new Date(now.getFullYear(), now.getMonth(), 0);
+    from.value = ymd(lm); to.value = ymd(lme);
+  } else if (range === 'quarter') {
+    const q = new Date(now); q.setDate(q.getDate() - 90);
+    from.value = ymd(q); to.value = ymd(now);
+  }
+  if (cachedData) await fetchChangelogIfNeeded();
+}
+
+// ════════════════════════════════
+// RENDER: META ROW
+// ════════════════════════════════
+function renderMeta(data) {
+  const { pandian, beipan, jinhuo } = data;
+  const chips = [];
+  if (pandian?.date) chips.push({ label:`最後盤點：${pandian.date}`, cls:'bg-emerald-50 text-emerald-700' });
+  if (beipan?.date)  chips.push({ label:`最後備盤：${beipan.date}`,  cls:'bg-purple-50 text-primary-dark' });
+  const active = jinhuo.filter(r => !r.isVoided);
+  if (active.length) {
+    const latest = active.sort((a,b) => (b.receivedAt||'').localeCompare(a.receivedAt||''))[0];
+    if (latest) chips.push({ label:`最新進貨：${latest.receivedAt} ${latest.productName}`, cls:'bg-blue-50 text-blue-700' });
+  }
+  document.getElementById('meta-row').innerHTML = chips
+    .map(c => `<span class="text-xs font-medium px-2.5 py-1 rounded-lg ${c.cls}">${c.label}</span>`)
+    .join('');
+}
+
+// ════════════════════════════════
+// SPARKLINE
+// ════════════════════════════════
+function sparklineHtml(productId, changelog, w=160, h=40) {
+  const cutoff = Date.now() - 90 * 86400000;
+  const dayMap = {};
+  (changelog || []).forEach(e => {
+    if (e.productId !== productId || !e.qty) return;
+    if (new Date(e.ts).getTime() < cutoff) return;
+    const day = (e.ts || '').slice(0, 10);
+    dayMap[day] = (dayMap[day] || 0) + Math.abs(e.qty);
+  });
+  const points = Object.entries(dayMap).sort(([a],[b]) => a.localeCompare(b));
+  if (points.length < 3) return '';
+  const W = w, H = h;
+  const vals = points.map(([,v]) => v);
+  const maxV = Math.max(...vals), minV = Math.min(...vals);
+  const range = maxV - minV || 1;
+  const xs = points.map((_, i) => Math.round(i / (points.length - 1) * W));
+  const ys = vals.map(v => Math.round(H - ((v - minV) / range) * (H - 6) - 3));
+  const d = xs.map((x, i) => `${i === 0 ? 'M' : 'L'}${x},${ys[i]}`).join(' ');
+  return `<svg width="${W}" height="${H}" viewBox="0 0 ${W} ${H}" style="display:block;opacity:.7"><path d="${d}" fill="none" stroke="#9590D0" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
+}
+
+// ════════════════════════════════
+// DAYS OF INVENTORY
+// ════════════════════════════════
+function calcDoI(productId, data) {
+  const info = productInfoCache[productId];
+  if (!info || info.stockNum === null) return null;
+  const product = PRODUCT_MAP[productId];
+  if (!product) return null;
+  const r = calcMonthlyUsage(product, { changelog: data.changelog, jinhuo: data.jinhuo, pandianHistory: data.pandianHistory });
+  if (!r.dailyUsage || r.dailyUsage <= 0) return null; // 兩種算法都無用量紀錄 → 顯示「—」，不能除以零
+  return Math.round(info.stockNum / r.dailyUsage);
+}
+
+// ════════════════════════════════
+// ITEM DRAWER
+// ════════════════════════════════
+function openDrawer(productId) {
+  if (!cachedData) return;
+  const product = PRODUCT_MAP[productId];
+  if (!product) return;
+  const info = productInfoCache[productId] || calcProductInfo(product, cachedData);
+
+  document.getElementById('drawer-product-name').textContent = product.name;
+  document.getElementById('drawer-product-vendor').textContent = product.vendor;
+
+  const stockStr = info.stockDisplay || '—';
+  const targetStr = info.target !== null ? `<div class="text-xs text-slate-400 border-l border-slate-200 pl-3">安全量：${info.target} ${product.unit}</div>` : '';
+  document.getElementById('drawer-stock-row').innerHTML = `
+    <div class="text-sm text-slate-700"><span class="font-semibold tabular">${stockStr}</span> 庫存</div>
+    ${targetStr}
+    <div class="ml-auto flex flex-col items-end gap-1">${stockBadgeHtml(info.stockStatus)}${expiryBadgeHtml(info.expiryStatus)}</div>
+  `;
+
+  // Sparkline（近 90 天趨勢）
+  const sparkSvg = sparklineHtml(productId, cachedData.changelog);
+  document.getElementById('drawer-sparkline').innerHTML = sparkSvg
+    ? `<div class="mt-3 mb-1"><div class="text-xs text-slate-400 mb-1">近 90 天異動趨勢</div>${sparkSvg}</div>`
+    : '';
+
+  // Lots — 最新效期在上、過期在下（reverse 顯示，顏色用原始 index）
+  const lots = info.lots;
+  const displayLots = [...lots].reverse();
+  const beipanSelectedLot = cachedData.beipan?.batches?.find(b => b.reagentId === productId)?.selectedLot || null;
+  const beipanSelectedExpiry = beipanSelectedLot ? (lots.find(l => l.lot === beipanSelectedLot)?.expiry || '') : '';
+  let lotRows = '';
+  if (!lots.length) {
+    lotRows = `<tr><td colspan="3" class="text-slate-300 text-xs py-2 text-center">無批號資料</td></tr>`;
+  } else {
+    displayLots.forEach(lot => {
+      const origIdx = lots.findIndex(l => l.lot === lot.lot);
+      const d = daysBetween(lot.expiry);
+      const isExpired = (d ?? 1) <= 0;
+      const expClr = isExpired ? '#94A3B8' : origIdx === 0 ? '#15803D' : '#1D4ED8';
+      const dLabel = !isExpired && d !== null
+        ? `<span style="font-size:10px;color:${d <= info.redDays ? '#DC2626' : d <= info.orangeDays ? '#D97706' : '#94A3B8'}">&nbsp;(${d}天後)</span>`
+        : (isExpired ? `<span style="font-size:10px;color:#CBD5E1">&nbsp;已過期</span>` : '');
+      const lotBg  = isExpired ? '#F8FAFC' : origIdx === 0 ? '#F0FDF4' : '#EFF6FF';
+      const lotClr = isExpired ? '#CBD5E1' : origIdx === 0 ? '#15803D' : '#1D4ED8';
+
+      const jinhuoRecs = cachedData?.jinhuo || [];
+      const hasQCPending = jinhuoRecs.some(r =>
+        r.productId === productId && r.lotNumber === lot.lot && !r.isVoided && r.qcStatus === 'pending'
+      );
+      const hasQCPassed = !hasQCPending && jinhuoRecs.some(r =>
+        r.productId === productId && r.lotNumber === lot.lot && !r.isVoided && r.qcStatus === 'passed'
+      );
+      const qcCell = hasQCPending
+        ? `<td style="padding-left:6px;white-space:nowrap">
+             <span style="background:#EDE9FE;color:#6D28D9;padding:1px 6px;border-radius:4px;font-size:10px;font-weight:600">⏳ 待QC</span>
+             <button onclick="event.stopPropagation();markQcPassed('${productId}','${lot.lot.replace(/'/g,"\\\'")}')"
+               style="margin-left:4px;background:#7C3AED;color:white;border:none;border-radius:4px;padding:2px 7px;font-size:10px;cursor:pointer;font-weight:600">✅ 通過</button>
+           </td>`
+        : hasQCPassed
+          ? `<td style="padding-left:6px;white-space:nowrap">
+               <span style="color:#059669;font-size:10px;font-weight:600">✓ QC通過</span>
+               <button onclick="event.stopPropagation();revertQcPassed('${productId}','${lot.lot.replace(/'/g,"\\\'")}')"
+                 style="margin-left:5px;background:#F1F5F9;color:#94A3B8;border:none;border-radius:4px;padding:2px 6px;font-size:10px;cursor:pointer;font-weight:500">↩ 復原</button>
+             </td>`
+          : `<td></td>`;
+
+      const mightBeExhausted = beipanSelectedLot
+        && lot.lot !== beipanSelectedLot
+        && beipanSelectedExpiry
+        && (lot.expiry || '') < beipanSelectedExpiry;
+      const exhaustedBadge = mightBeExhausted
+        ? `<span style="font-size:10px;color:#CBD5E1;background:#F1F5F9;border-radius:3px;padding:1px 5px;margin-left:4px">可能已用完</span>`
+        : '';
+      const discardBtn = (isExpired && (lot.qty || 0) > 0)
+        ? `<button onclick="event.stopPropagation();openDisposalModal('${productId}','${lot.lot.replace(/'/g,"\\'")}',${lot.qty})"
+             style="margin-left:6px;background:#FEF2F2;color:#EF4444;border:1px solid #FECACA;border-radius:4px;padding:2px 6px;font-size:10px;cursor:pointer;font-weight:600">🗑️ 報廢</button>`
+        : '';
+
+      lotRows += `<tr>
+        <td style="color:${expClr};font-weight:600;width:36px">×${lot.qty || 0}</td>
+        <td style="color:${expClr}">${lot.expiry || '—'}${dLabel}</td>
+        <td><code style="background:${lotBg};color:${lotClr};padding:1px 5px;border-radius:3px;font-size:11px;font-family:'Courier New',monospace">${lot.lot}</code>${exhaustedBadge}${discardBtn}</td>
+        ${qcCell}
+      </tr>`;
+    });
+
+    // Show voided lots
+    const jinhuoAll = cachedData?.jinhuo || [];
+    const voidedMap = {};
+    jinhuoAll.filter(r => r.productId === productId && r.isVoided && r.lotNumber)
+      .forEach(r => { voidedMap[r.lotNumber] = r; });
+    Object.values(voidedMap).forEach(r => {
+      lotRows += `<tr>
+        <td style="color:#CBD5E1;font-weight:600;width:36px">—</td>
+        <td style="color:#CBD5E1">${r.expiryDate || '—'}</td>
+        <td>
+          <code style="background:#F8FAFC;color:#CBD5E1;padding:1px 5px;border-radius:3px;font-size:11px;font-family:'Courier New',monospace">${r.lotNumber}</code>
+          <span style="margin-left:4px;font-size:10px;color:#94A3B8;background:#F1F5F9;border-radius:3px;padding:1px 4px">廢</span>
+        </td>
+        <td></td>
+      </tr>`;
+    });
+  }
+  document.getElementById('drawer-lot-tbody').innerHTML = lotRows;
+
+  // Recent changelog
+  const SRC_ZH2 = { jinhuo:'進貨', beipan:'備盤', pandian:'盤點', order:'訂貨', manual:'手動', void:'作廢' };
+  const ACT_ZH2 = { receive:'收貨', void:'作廢', edit:'修改', beipan:'備盤更新', pandian:'盤點更新', use:'使用', discard:'報廢', adjust:'調整', note:'備註', order:'訂貨', qc_pass:'QC通過', qc_revert:'QC復原' };
+  const cl = (cachedData.changelog || [])
+    .filter(e => e.productId === productId)
+    .sort((a,b) => (b.ts||'').localeCompare(a.ts||''))
+    .slice(0, 6);
+  let clHtml = '';
+  if (!cl.length) {
+    clHtml = '<div class="text-slate-300 text-xs py-1 text-center">無異動紀錄</div>';
+  } else {
+    clHtml = cl.map(e => {
+      const srcCls = `src-${e.source || 'manual'}`;
+      const _qty  = e.qty ?? e.qtyDelta;
+      const _unit = e.unit || '';
+      const qtyStr = _qty > 0
+        ? `<span class="text-emerald-600 font-semibold text-xs">+${fmtNum(_qty)} ${_unit}</span>`
+        : _qty < 0
+        ? `<span class="text-red-500 font-semibold text-xs">${fmtNum(_qty)} ${_unit}</span>`
+        : (_qty !== null && _qty !== undefined) ? `<span class="text-slate-500 text-xs">${fmtNum(_qty)}</span>` : '';
+      return `<div class="flex items-center gap-2 py-2 border-b border-slate-50 last:border-0 flex-wrap">
+        <span class="text-slate-400 text-xs tabular whitespace-nowrap">${fmtTs(e.ts)}</span>
+        <span class="src-badge ${srcCls}">${SRC_ZH2[e.source] || e.source || '—'}</span>
+        <span class="text-xs text-slate-600">${ACT_ZH2[e.action] || e.action || '—'}</span>
+        ${qtyStr ? `<span class="ml-auto">${qtyStr}</span>` : ''}
+      </div>`;
+    }).join('');
+  }
+  document.getElementById('drawer-changelog').innerHTML = clHtml;
+
+  document.getElementById('drawer-overlay').classList.add('open');
+  document.getElementById('item-drawer').classList.add('open');
+}
+
+function closeDrawer() {
+  document.getElementById('drawer-overlay').classList.remove('open');
+  document.getElementById('item-drawer').classList.remove('open');
+}
+
+let _qcProductId = null;
+let _qcLotNumber = null;
+
+function markQcPassed(productId, lotNumber) {
+  _qcProductId = productId;
+  _qcLotNumber = lotNumber;
+  const overlay = document.getElementById('qc-modal-overlay');
+  const lotLabel = document.getElementById('qc-modal-lot-label');
+  const operatorSel = document.getElementById('qc-modal-operator');
+  const dateInput = document.getElementById('qc-modal-date');
+
+  if (lotLabel) lotLabel.textContent = `批號 ${lotNumber}`;
+  if (dateInput) dateInput.value = new Date().toISOString().slice(0, 10);
+
+  // 填入人員下拉選單
+  if (operatorSel) {
+    operatorSel.innerHTML = '<option value="">請選擇人員</option>';
+    (EFFECTIVE_STAFF_LIST || []).forEach(s => {
+      const opt = document.createElement('option');
+      opt.value = s; opt.textContent = s;
+      operatorSel.appendChild(opt);
+    });
+  }
+
+  if (overlay) overlay.classList.remove('hidden');
+}
+
+function closeQcModal() {
+  const overlay = document.getElementById('qc-modal-overlay');
+  if (overlay) overlay.classList.add('hidden');
+  _qcProductId = null;
+  _qcLotNumber = null;
+}
+
+let _revertProductId = null;
+let _revertLotNumber = null;
+
+function revertQcPassed(productId, lotNumber) {
+  _revertProductId = productId;
+  _revertLotNumber = lotNumber;
+  const overlay = document.getElementById('qc-revert-overlay');
+  const lotLabel = document.getElementById('qc-revert-lot-label');
+  const operatorSel = document.getElementById('qc-revert-operator');
+  const reasonInput = document.getElementById('qc-revert-reason');
+  if (lotLabel) lotLabel.textContent = `批號 ${lotNumber}`;
+  if (reasonInput) reasonInput.value = '';
+  if (operatorSel) {
+    operatorSel.innerHTML = '<option value="">請選擇人員</option>';
+    (EFFECTIVE_STAFF_LIST || []).forEach(s => {
+      const opt = document.createElement('option');
+      opt.value = s; opt.textContent = s;
+      operatorSel.appendChild(opt);
+    });
+  }
+  if (overlay) overlay.classList.remove('hidden');
+}
+
+function closeRevertQcModal() {
+  const overlay = document.getElementById('qc-revert-overlay');
+  if (overlay) overlay.classList.add('hidden');
+  _revertProductId = null;
+  _revertLotNumber = null;
+}
+
+async function confirmRevertQc() {
+  const productId  = _revertProductId;
+  const lotNumber  = _revertLotNumber;
+  if (!productId || !lotNumber) return;
+
+  const operator = document.getElementById('qc-revert-operator')?.value?.trim();
+  const reason   = document.getElementById('qc-revert-reason')?.value?.trim();
+  if (!operator) { showToast('請選擇操作人員', 'warn'); return; }
+  if (!reason)   { showToast('請填寫復原原因', 'warn'); return; }
+
+  closeRevertQcModal();
+
+  const jinhuoRecs = cachedData?.jinhuo || [];
+  const updatedRecs = jinhuoRecs.filter(r =>
+    r.productId === productId && r.lotNumber === lotNumber && !r.isVoided && r.qcStatus === 'passed'
+  );
+  if (!updatedRecs.length) { showToast('找不到對應的 QC 通過批號'); return; }
+
+  updatedRecs.forEach(r => { r.qcStatus = 'pending'; });
+
+  const productName = PRODUCT_MAP[productId]?.name || productId;
+  const logEntry = {
+    id: `${Date.now().toString(36)}-qcrevert`,
+    ts: new Date().toISOString(),
+    source: 'manual', action: 'qc_revert',
+    productId, productName,
+    lotNumber, qty: 0, qtyDelta: 0,
+    unit: '瓶', vendor: '', operator,
+    note: `批號 ${lotNumber} QC 狀態復原（${operator}）：${reason}`,
+  };
+
+  try {
+    await Promise.all(updatedRecs.map(r => window._fb.saveJinhuoRecord(r)));
+    await window._fb.appendLog(logEntry);
+  } catch(e) { console.error('[kucun] QC Revert Firebase 寫入失敗', e); }
+
+  showToast(`↩ 批號 ${lotNumber} QC 已復原為待審`);
+  render();
+  openDrawer(productId);
+}
+
+async function confirmQcPassed() {
+  const productId = _qcProductId;
+  const lotNumber = _qcLotNumber;
+  if (!productId || !lotNumber) return;
+
+  const operator = document.getElementById('qc-modal-operator')?.value?.trim();
+  if (!operator) { showToast('請選擇操作人員', 'warn'); return; }
+
+  closeQcModal();
+
+  // 更新 Firebase jinhuoRecords
+  const jinhuoRecs = cachedData?.jinhuo || [];
+  const updatedRecs = jinhuoRecs.filter(r =>
+    r.productId === productId && r.lotNumber === lotNumber && !r.isVoided && r.qcStatus === 'pending'
+  );
+  if (!updatedRecs.length) { showToast('找不到對應的待 QC 批號'); return; }
+
+  updatedRecs.forEach(r => { r.qcStatus = 'passed'; });
+
+  const productName = PRODUCT_MAP[productId]?.name || productId;
+  const logEntry = {
+    id: `${Date.now().toString(36)}-qcpass`,
+    ts: new Date().toISOString(),
+    source: 'manual', action: 'qc_pass',
+    productId, productName,
+    lotNumber, qty: 0, qtyDelta: 0,
+    unit: '瓶', vendor: '', operator,
+    note: `批號 ${lotNumber} QC 確認通過（${operator}）`,
+  };
+
+  try {
+    await Promise.all(updatedRecs.map(r => window._fb.saveJinhuoRecord(r)));
+    await window._fb.appendLog(logEntry);
+  } catch(e) { console.error('[kucun] QC Pass Firebase 寫入失敗', e); }
+
+  showToast(`✓ 批號 ${lotNumber} QC 已通過`);
+  render();
+  openDrawer(productId);
+}
+
+// ════════════════════════════════
+// CHANGELOG DATE HELPERS
+// ════════════════════════════════
+function initDateDefaults() {
+  const now = new Date();
+  const from = new Date(now);
+  from.setDate(from.getDate() - 30);
+  const pad = n => String(n).padStart(2, '0');
+  const ymd = d => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+  const fromEl = document.getElementById('cl-date-from');
+  const toEl   = document.getElementById('cl-date-to');
+  if (fromEl && !fromEl.value) fromEl.value = ymd(from);
+  if (toEl   && !toEl.value)   toEl.value   = ymd(now);
+}
+
+async function fetchChangelogIfNeeded() {
+  const fromStr = document.getElementById('cl-date-from')?.value || '';
+  const toStr   = document.getElementById('cl-date-to')?.value   || '';
+  const ninetyDaysAgo = new Date();
+  ninetyDaysAgo.setDate(ninetyDaysAgo.getDate() - 90);
+  ninetyDaysAgo.setHours(0, 0, 0, 0);
+
+  const fromDate = fromStr ? new Date(fromStr + 'T00:00:00') : null;
+  if (fromStr && !isNaN(fromDate) && fromDate < ninetyDaysAgo) {
+    document.getElementById('cl-tbody').innerHTML =
+      '<tr><td colspan="2" class="text-center text-slate-400 py-8">雲端資料載入中...</td></tr>';
+    document.getElementById('cl-empty')?.classList.add('hidden');
+    const toIso = toStr ? new Date(toStr + 'T23:59:59').toISOString() : new Date().toISOString();
+    _currentDisplayChangelog = await window._fb.getKucunChangelogByRange(
+      new Date(fromStr + 'T00:00:00').toISOString(), toIso
+    );
+  } else {
+    _currentDisplayChangelog = cachedData?.changelog || [];
+  }
+  if (cachedData) renderChangelog(cachedData);
+}
+
+// ════════════════════════════════
+// MAIN RENDER
+// ════════════════════════════════
+async function render() {
+  initDateDefaults();
+  cachedData = await loadData();
+  const badge = document.getElementById('fetch-time-badge');
+  if (badge) {
+    const now = new Date();
+    const t = `${String(now.getHours()).padStart(2,'0')}:${String(now.getMinutes()).padStart(2,'0')}`;
+    badge.innerHTML = `<span class="w-1.5 h-1.5 rounded-full bg-green-500 inline-block flex-shrink-0"></span>資料更新 ${t}`;
+    badge.classList.remove('hidden');
+  }
+  const { pandian, beipan, jinhuo } = cachedData;
+  const hasAny = pandian || beipan || jinhuo.length > 0;
+
+  document.getElementById('empty-state').classList.toggle('hidden', hasAny);
+  document.getElementById('inv-wrap-outer').classList.toggle('hidden', !hasAny);
+
+  // 今日備盤備註 banner
+  const today = new Date().toISOString().slice(0, 10);
+  const beipanNote = beipan?.note;
+  const bannerEl = document.getElementById('beipan-note-banner');
+  const noteContentEl = document.getElementById('beipan-note-content');
+  if (bannerEl && noteContentEl) {
+    if (beipanNote && beipan?.date === today) {
+      noteContentEl.textContent = beipanNote;
+      bannerEl.classList.remove('hidden');
+    } else {
+      bannerEl.classList.add('hidden');
+    }
+  }
+
+  renderMeta(cachedData);
+
+  if (hasAny) {
+    try {
+      renderInventoryTable(cachedData);
+      renderKPIs();
+    } catch(e) {
+      console.error('[kucun] renderInventoryTable 崩潰：', e);
+      document.getElementById('inv-tbody').innerHTML =
+        `<tr><td colspan="99" style="text-align:center;padding:24px;color:#EF4444">表格載入失敗：${e.message}</td></tr>`;
+    }
+  }
+  try {
+    await fetchChangelogIfNeeded();
+  } catch(e) {
+    console.error('[kucun] renderChangelog 崩潰：', e);
+  }
+}
+
+function initScrollSync() {
+  const mirror = document.getElementById('inv-mirror');
+  const wrap   = document.getElementById('inv-wrap');
+  const table  = document.getElementById('inv-table');
+  if (!mirror || !wrap || !table) return;
+  if (table.scrollWidth <= wrap.clientWidth) {
+    mirror.style.display = 'none';
+    return;
+  }
+  mirror.style.display = '';
+  const spacer = document.getElementById('inv-spacer');
+  if (spacer) spacer.style.width = table.scrollWidth + 'px';
+  mirror._lock = false; wrap._lock = false;
+  // 用 onscroll 賦值取代 addEventListener，確保每次重繪只保留一個監聽器，避免疊加造成記憶體洩漏
+  mirror.onscroll = () => {
+    if (mirror._lock) return;
+    const mMax = mirror.scrollWidth - mirror.clientWidth;
+    const wMax = wrap.scrollWidth - wrap.clientWidth;
+    if (mMax <= 0) return;
+    wrap._lock = true; wrap.scrollLeft = (mirror.scrollLeft / mMax) * wMax; wrap._lock = false;
+  };
+  wrap.onscroll = () => {
+    if (wrap._lock) return;
+    const mMax = mirror.scrollWidth - mirror.clientWidth;
+    const wMax = wrap.scrollWidth - wrap.clientWidth;
+    if (wMax <= 0) return;
+    mirror._lock = true; mirror.scrollLeft = (wrap.scrollLeft / wMax) * mMax; mirror._lock = false;
+  };
+}
+
+function initDragScroll() {
+  const wrap = document.getElementById('inv-wrap');
+  if (!wrap || wrap._dragInited) return;
+  wrap._dragInited = true;
+  let isDown = false, startX, scrollLeft;
+  wrap.addEventListener('mousedown', e => {
+    if (e.target.closest('button,a,input,select,th,code')) return;
+    isDown = true; wrap._dragging = false;
+    startX = e.pageX; scrollLeft = wrap.scrollLeft;
+  });
+  document.addEventListener('mouseup', () => {
+    isDown = false; wrap.style.cursor = '';
+    setTimeout(() => { wrap._dragging = false; }, 0);
+  });
+  document.addEventListener('mousemove', e => {
+    if (!isDown) return;
+    const dx = e.pageX - startX;
+    if (Math.abs(dx) > 4) { wrap._dragging = true; wrap.style.cursor = 'grabbing'; e.preventDefault(); }
+    wrap.scrollLeft = scrollLeft - dx;
+  });
+}
+
+function refresh() {
+  render();
+  showToast('資料已更新');
+}
+
+
+// ════════════════════════════════
+// SORT & TOGGLE
+// ════════════════════════════════
+function setSort(mode) {
+  sortMode = mode;
+  document.querySelectorAll('.sort-tab').forEach(b => b.classList.toggle('active', b.dataset.sort === mode));
+  if (cachedData) renderInventoryTable(cachedData);
+}
+
+// ════════════════════════════════
+// CHANGELOG FILTER
+// ════════════════════════════════
+function matchesCLFilter(e, f) {
+  if (!f) return true;
+  const [src, act] = f.split(':');
+  const srcOk = !src || e.source === src;
+  let actOk = true;
+  if (act) {
+    if (act === 'void') actOk = e.action === 'void' || e.action === 'discard';
+    else if (act === 'edit') actOk = e.action === 'edit' || e.action === 'adjust';
+    else actOk = e.action === act;
+  }
+  return srcOk && actOk;
+}
+
+function setCLFilter(f) {
+  clFilter = f;
+  document.querySelectorAll('.cl-filter-btn').forEach(b => {
+    b.classList.toggle('active', b.dataset.f === f);
+  });
+  if (cachedData) fetchChangelogIfNeeded();
+}
+
+function drillDownChangelog(dateStr, filterKey) {
+  const fromEl = document.getElementById('cl-date-from');
+  const toEl   = document.getElementById('cl-date-to');
+  if (fromEl) fromEl.value = dateStr;
+  if (toEl)   toEl.value   = dateStr;
+  setCLFilter(filterKey);
+  document.getElementById('cl-table')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+}
+
+// ════════════════════════════════
+// MANUAL LOG MODAL
+// ════════════════════════════════
+function openLogModal() {
+  const sel = document.getElementById('log-product');
+  if (sel.options.length <= 1) {
+    PRODUCTS.forEach(p => {
+      const opt = document.createElement('option');
+      opt.value = p.id;
+      opt.textContent = `${p.name}（${p.vendor}）`;
+      sel.appendChild(opt);
+    });
+  }
+  const opSel = document.getElementById('log-operator');
+  if (opSel.options.length <= 1) {
+    EFFECTIVE_STAFF_LIST.forEach(name => {
+      const opt = document.createElement('option');
+      opt.value = name;
+      opt.textContent = name;
+      opSel.appendChild(opt);
+    });
+  }
+  document.getElementById('log-date').value = todayStr();
+  document.getElementById('log-overlay').classList.add('open');
+  document.getElementById('log-modal').classList.add('open');
+  const actionSel = document.getElementById('log-action');
+  const qtyInput  = document.getElementById('log-qty');
+  const qtySign = document.getElementById('log-qty-sign');
+  function syncQtyStep() {
+    const v = actionSel.value;
+    qtyInput.step = '1';
+    if (['use','discard','lend'].includes(v)) {
+      qtyInput.min = '1';
+      qtySign.textContent = '−';
+      qtySign.className = 'text-lg font-bold w-5 text-center text-red-500';
+    } else if (v === 'return') {
+      qtyInput.min = '1';
+      qtySign.textContent = '+';
+      qtySign.className = 'text-lg font-bold w-5 text-center text-green-600';
+    } else if (v === 'adjust') {
+      qtyInput.min = '-9999';
+      qtySign.textContent = '±';
+      qtySign.className = 'text-lg font-bold w-5 text-center text-slate-500';
+    } else {
+      qtyInput.min = '0.1';
+      qtyInput.step = '0.1';
+      qtySign.textContent = '';
+      qtySign.className = 'text-lg font-bold w-5 text-center';
+    }
+    const expiryRow = document.getElementById('log-expiry-row');
+    const expiryInp = document.getElementById('log-expiry');
+    if (expiryRow) expiryRow.classList.toggle('hidden', v !== 'return');
+    if (expiryInp) {
+      expiryInp.value = '';
+      expiryInp.removeAttribute('readonly');
+      expiryInp.classList.remove('bg-slate-100');
+      if (v === 'return') window._syncLotExpiry?.();
+    }
+  }
+  actionSel.removeEventListener('change', syncQtyStep);
+  actionSel.addEventListener('change', syncQtyStep);
+  syncQtyStep();
+}
+
+window.openDisposalModal = function(productId, lot, qty) {
+  openLogModal();
+  document.getElementById('log-product').value = productId;
+  updateLogLotOptions();
+  const actionSel = document.getElementById('log-action');
+  actionSel.value = 'discard';
+  actionSel.dispatchEvent(new Event('change'));
+  document.getElementById('log-lot').value  = lot;
+  document.getElementById('log-qty').value  = qty;
+  document.getElementById('log-note').value = '過期批號報廢';
+  document.getElementById('log-operator').focus();
+};
+
+function updateLogLotOptions() {
+  const productId = document.getElementById('log-product').value;
+  const dl = document.getElementById('log-lot-list');
+  const input = document.getElementById('log-lot');
+  dl.innerHTML = '';
+  input.value = '';
+  if (!productId || !cachedData) return;
+  const lotMap = {};
+  (cachedData.jinhuo || [])
+    .filter(r => r.productId === productId && !r.isVoided && r.lotNumber)
+    .forEach(r => { lotMap[r.lotNumber] = r.expiryDate || ''; });
+  const beipanBatch = cachedData.beipan?.batches?.find(b => b.reagentId === productId);
+  if (beipanBatch?.selectedLot) lotMap[beipanBatch.selectedLot] = lotMap[beipanBatch.selectedLot] || '';
+  Object.entries(lotMap).sort((a, b) => a[1].localeCompare(b[1])).forEach(([lot, expiry]) => {
+    const opt = document.createElement('option');
+    opt.value = lot;
+    if (expiry) opt.label = `到期 ${expiry}`;
+    dl.appendChild(opt);
+  });
+  // E：選批號時自動帶入效期（還入動作）
+  const lotInput  = document.getElementById('log-lot');
+  const expiryInp = document.getElementById('log-expiry');
+  if (lotInput && expiryInp) {
+    if (window._syncLotExpiry) lotInput.removeEventListener('input', window._syncLotExpiry);
+    window._syncLotExpiry = function() {
+      if (document.getElementById('log-action')?.value !== 'return') return;
+      const pId = document.getElementById('log-product')?.value;
+      const rec = (cachedData?.jinhuo || [])
+        .find(r => r.productId === pId && r.lotNumber === lotInput.value.trim() && !r.isVoided);
+      if (rec?.expiryDate) {
+        expiryInp.value = rec.expiryDate;
+        expiryInp.setAttribute('readonly', 'readonly');
+        expiryInp.classList.add('bg-slate-100');
+      } else {
+        expiryInp.value = '';
+        expiryInp.removeAttribute('readonly');
+        expiryInp.classList.remove('bg-slate-100');
+      }
+    };
+    lotInput.addEventListener('input', window._syncLotExpiry);
+  }
+}
+
+function closeLogModal() {
+  stopLogScanner();
+  document.getElementById('log-overlay').classList.remove('open');
+  document.getElementById('log-modal').classList.remove('open');
+  const preset = document.getElementById('log-reason-preset');
+  if (preset) preset.value = '';
+  ['log-product','log-lot','log-qty','log-note','log-operator'].forEach(id => {
+    const el = document.getElementById(id);
+    if (el) el.value = '';
+  });
+  const expiryInp = document.getElementById('log-expiry');
+  if (expiryInp) {
+    expiryInp.value = '';
+    expiryInp.removeAttribute('readonly');
+    expiryInp.classList.remove('bg-slate-100');
+  }
+  const expiryRow = document.getElementById('log-expiry-row');
+  if (expiryRow) expiryRow.classList.add('hidden');
+}
+
+function applyReasonPreset(v) {
+  if (!v) return;
+  const el = document.getElementById('log-note');
+  if (el && !el.value) el.value = v;
+}
+
+async function submitLog() {
+  const productId = document.getElementById('log-product').value;
+  const lot       = document.getElementById('log-lot').value.trim();
+  const qty       = parseFloat(document.getElementById('log-qty').value);
+  const date      = document.getElementById('log-date').value;
+  const action    = document.getElementById('log-action').value;
+  const note      = document.getElementById('log-note').value.trim();
+  const operator  = document.getElementById('log-operator').value.trim();
+  const expiryVal = document.getElementById('log-expiry')?.value?.trim() || '';
+
+  if (!productId) { showToast('請選擇品項'); return; }
+  if (!date)       { showToast('請填入日期'); return; }
+  if (!operator)   { showToast('請填寫操作人'); return; }
+
+  if (action !== 'note') {
+    if (action === 'adjust') {
+      if (isNaN(qty) || qty === 0) { showToast('請填入有效數量（可為負數）'); return; }
+      if (!Number.isInteger(qty))   { showToast('請輸入整數（以瓶為單位）', 'warn'); return; }
+    } else {
+      if (isNaN(qty) || qty <= 0) { showToast('請填入有效數量'); return; }
+      if (['use','discard','lend','return'].includes(action) && !Number.isInteger(qty)) {
+        showToast('請輸入整數（以瓶為單位）', 'warn'); return;
+      }
+    }
+  }
+
+  const p = PRODUCT_MAP[productId];
+
+  // 批號驗證
+  if (['use','discard','lend','return','adjust'].includes(action) && !lot) {
+    showToast('請填入批號', 'warn'); return;
+  }
+  const isExistingLot = lot ? (cachedData?.jinhuo || [])
+    .some(r => r.productId === productId && r.lotNumber === lot && !r.isVoided) : false;
+
+  if (['use','discard','lend','adjust'].includes(action) && lot && !isExistingLot) {
+    showToast('批號不存在，若要新增請改用「還入/調撥入庫」', 'warn'); return;
+  }
+  if (action === 'return' && lot && !isExistingLot && !expiryVal) {
+    showToast('新批號必須填入效期', 'warn'); return;
+  }
+
+  // 還入新批號 → 寫 jinhuo（讓批號出現在備盤）+ 稽核 changelog
+  if (action === 'return' && lot && !isExistingLot) {
+    const jrId = `jr-${Date.now()}-${Math.random().toString(36).slice(2,6)}`;
+    const jinhuoRec = {
+      id: jrId, importBatchId: null,
+      productId, productName: p?.name || productId, vendor: p?.vendor || '',
+      orderId: null, orderedQty: null, orderedAt: null, orderedBy: null,
+      receivedQty: qty, receivedAt: date, receivedBy: operator,
+      lotNumber: lot, expiryDate: expiryVal,
+      note: `手動還入/調撥入庫${note ? '：' + note : ''}`,
+      rawScanText: null, status: null, isVoided: false, qcStatus: null,
+      source: 'manual_in', history: []
+    };
+    try { await window._fb.saveJinhuoRecord(jinhuoRec); }
+    catch(e) { showToast('寫入失敗，請稍後再試', 'error'); return; }
+    const audit = {
+      id: `${Date.now()}-rn`, ts: new Date().toISOString(),
+      source: 'manual', action: 'return_new_lot',
+      productId, productName: p?.name || productId,
+      lotNumber: lot, qtyDelta: qty, qty, unit: '瓶', operator, note: note || null
+    };
+    const cl = JSON.parse(localStorage.getItem('kucun-changelog') || '[]');
+    cl.push(audit); saveChangelog(cl);
+    try { await window._fb.appendLog(audit); } catch(e) {}
+
+  } else {
+    // 其他動作 → changelog
+    const qtyVal = ['use','discard','lend'].includes(action) ? -Math.abs(qty) : qty;
+    const entry = {
+      id: `${Date.now()}-${Math.random().toString(36).slice(2,6)}`,
+      ts: new Date().toISOString(),
+      source: 'manual', action,
+      productId, productName: p?.name || productId,
+      lotNumber: lot || null, qtyDelta: qtyVal, qty: qtyVal,
+      unit: '瓶', operator, note: note || null
+    };
+    const cl = JSON.parse(localStorage.getItem('kucun-changelog') || '[]');
+    cl.push(entry); saveChangelog(cl);
+    try { await window._fb.appendLog(entry); }
+    catch(e) { console.error('[kucun] submitLog 寫入失敗', e); }
+  }
+
+  closeLogModal();
+  cachedData = await loadData();
+  renderInventoryTable(cachedData);
+  renderKPIs();
+  const KPI_COUNT_KEY = { shortage: 'shortageCount', expiring: 'expiringCount', pending: 'pendingCount', qc: 'pendingQCCount', disposal: 'disposalCount' };
+  const _newKpis = calcKPIs();
+  const _countKey = KPI_COUNT_KEY[kpiFilter];
+  if (_countKey && _newKpis[_countKey] === 0) setKpiFilter(null);
+  await fetchChangelogIfNeeded();
+  if (document.getElementById('item-drawer').classList.contains('open')) openDrawer(productId);
+  showToast(`已記錄：${p?.name} ${ACTION_LABEL[action]}`);
+  ['log-product','log-lot','log-qty','log-note','log-operator'].forEach(id => {
+    const el = document.getElementById(id); if (el) el.value = '';
+  });
+}
+
+// ════════════════════════════════
+// BARCODE / GS1 PARSER（複製自 jinhuo.html）
+// ════════════════════════════════
+function matchProductByGtin(gtin) {
+  if (!gtin) return null;
+  const norm = gtin.padStart(14, '0');
+  return PRODUCTS.find(p => p.gtin && p.gtin.padStart(14, '0') === norm) || null;
+}
+
+function matchProductsByGtin(gtin) {
+  if (!gtin) return [];
+  const norm = gtin.padStart(14, '0');
+  return PRODUCTS.filter(p => p.gtin && p.gtin.padStart(14, '0') === norm);
+}
+
+function parseBarcode(text) {
+  const r = { lotNumber: null, expiryDate: null, gtin: null };
+  text = text.replace(/^\][A-Za-z]\d/, '');
+  text = text.replace(/^\x1d+/, '');
+  const reParen = /\((\d{2,4})\)([^(]*)/g;
+  let m; let foundGS1 = false;
+  while ((m = reParen.exec(text)) !== null) {
+    foundGS1 = true;
+    const ai = m[1], val = m[2].trim();
+    if (ai === '01') r.gtin = val;
+    if (ai === '10') r.lotNumber = val;
+    if (ai === '17') r.expiryDate = gs1Date(val);
+  }
+  if (r.lotNumber) r.lotNumber = r.lotNumber.replace(/[^\x20-\x7E]/g, '').trim() || null;
+  if (foundGS1) return r;
+  if (/^01\d{14}/.test(text)) {
+    r.gtin = text.slice(2, 16);
+    let pos = 16;
+    const FIXED = {'11':6,'12':6,'13':6,'14':6,'15':6,'16':6,'17':6,'18':6,'19':6,'20':2};
+    while (pos < text.length) {
+      if (text[pos] === '\x1d') { pos++; continue; }
+      const ai = text.slice(pos, pos + 2);
+      if (FIXED[ai] !== undefined) {
+        const val = text.slice(pos + 2, pos + 2 + FIXED[ai]);
+        if (ai === '17' || ai === '15') r.expiryDate = gs1Date(val);
+        pos += 2 + FIXED[ai];
+      } else if (ai === '10') {
+        const fnc1 = text.indexOf('\x1d', pos + 2);
+        r.lotNumber = fnc1 === -1 ? text.slice(pos + 2) : text.slice(pos + 2, fnc1);
+        pos = fnc1 === -1 ? text.length : fnc1;
+      } else { break; }
+    }
+    if (r.lotNumber) r.lotNumber = r.lotNumber.replace(/[^\x20-\x7E]/g, '').trim() || null;
+    if (r.gtin || r.lotNumber || r.expiryDate) return r;
+  }
+  if (/^\d{13,14}$/.test(text)) {
+    r.gtin = text.padStart(14, '0');
+    return r;
+  }
+  r.lotNumber = text.trim();
+  return r;
+}
+
+function gs1Date(yymmdd) {
+  if (!yymmdd || yymmdd.length < 6) return null;
+  const yy = yymmdd.slice(0,2), mm = yymmdd.slice(2,4), dd = yymmdd.slice(4,6);
+  const year = parseInt(yy) < 50 ? '20'+yy : '19'+yy;
+  return `${year}-${mm}-${dd === '00' ? '01' : dd}`;
+}
+
+// ════════════════════════════════
+// LOG MODAL 掃碼器（含 Android 多鏡頭切換）
+// ════════════════════════════════
+let _logScanner      = null;
+let _logCameraDevices = [];
+let _logCameraIdx    = 0;
+
+function startLogScanner() {
+  _logCameraDevices = [];
+  _logCameraIdx = 0;
+  document.getElementById('log-scanner-container').classList.remove('hidden');
+  document.getElementById('log-camera-switch-wrap').classList.add('hidden');
+
+  if (_logScanner) { try { _logScanner.stop().catch(() => {}); } catch {} _logScanner = null; }
+
+  _logScanner = new Html5Qrcode('log-reader', { useBarCodeDetectorIfSupported: true });
+  _logScanner.start(
+    { facingMode: 'environment' },
+    { fps: 10, qrbox: { width: 260, height: 160 } },
+    (decoded) => { stopLogScanner(); parseAndFillLogQR(decoded); },
+    () => {}
+  ).then(async () => {
+    // Android 自動對焦
+    _logScanner.applyVideoConstraints({ advanced: [{ focusMode: 'continuous' }] }).catch(() => {});
+    await _enumerateLogCameraSwitch();
+  }).catch(() => {
+    showToast('無法啟動相機，請確認瀏覽器已授權', 'warn');
+    document.getElementById('log-scanner-container').classList.add('hidden');
+  });
+}
+
+function stopLogScanner() {
+  if (_logScanner?.isScanning) _logScanner.stop().catch(() => {});
+  document.getElementById('log-scanner-container')?.classList.add('hidden');
+  document.getElementById('log-camera-switch-wrap')?.classList.add('hidden');
+}
+
+async function _enumerateLogCameraSwitch() {
+  try {
+    const all    = await navigator.mediaDevices.enumerateDevices();
+    const videos = all.filter(d => d.kind === 'videoinput');
+    const back   = videos.filter(d => {
+      const l = d.label.toLowerCase();
+      return !l.includes('front') && !l.includes('前') && !l.includes('user');
+    });
+    _logCameraDevices = back.length > 1 ? back : videos;
+    if (_logCameraDevices.length <= 1) return;
+    _logCameraIdx = 0;
+    _updateLogCameraLabel();
+    document.getElementById('log-camera-switch-wrap').classList.remove('hidden');
+  } catch (e) { console.warn('[LogCameraSwitch]', e); }
+}
+
+function _updateLogCameraLabel() {
+  const dev = _logCameraDevices[_logCameraIdx];
+  if (!dev) return;
+  const label = dev.label || `鏡頭 ${_logCameraIdx + 1}`;
+  const short = label.replace(/camera2?\s*/i, '').replace(/\s*\d+,\s*facing\s*(back|front)/i, '').trim() || label;
+  document.getElementById('log-camera-label').textContent = `${_logCameraIdx + 1}/${_logCameraDevices.length} ${short}`;
+}
+
+async function switchLogCamera() {
+  if (_logCameraDevices.length < 2) return;
+  _logCameraIdx = (_logCameraIdx + 1) % _logCameraDevices.length;
+  _updateLogCameraLabel();
+  if (_logScanner) { try { await _logScanner.stop(); } catch {} _logScanner = null; }
+  _logScanner = new Html5Qrcode('log-reader', { useBarCodeDetectorIfSupported: true });
+  _logScanner.start(
+    { deviceId: { exact: _logCameraDevices[_logCameraIdx].deviceId } },
+    { fps: 10, qrbox: { width: 260, height: 160 } },
+    (decoded) => { stopLogScanner(); parseAndFillLogQR(decoded); },
+    () => {}
+  ).then(() => {
+    _logScanner.applyVideoConstraints({ advanced: [{ focusMode: 'continuous' }] }).catch(() => {});
+  }).catch(() => { showToast('切換鏡頭失敗', 'warn'); });
+}
+
+function parseAndFillLogQR(text) {
+  const parsed = parseBarcode(text);
+
+  if (parsed.gtin) {
+    const norm = parsed.gtin.padStart(14, '0');
+    const matches = PRODUCTS.filter(p => p.gtin && p.gtin.padStart(14, '0') === norm);
+    if (matches.length >= 1) {
+      document.getElementById('log-product').value = matches[0].id;
+      updateLogLotOptions();
+      if (matches.length > 1) showToast(`找到 ${matches.length} 個相符品項，請確認選擇正確`, 'warn');
+    } else {
+      showToast('GTIN 無對應品項，請手動選擇品項', 'warn');
+    }
+  }
+
+  if (parsed.lotNumber) {
+    document.getElementById('log-lot').value = parsed.lotNumber;
+    // ⚠️ 時序關鍵：先 dispatch 讓 _syncLotExpiry 判斷新/舊批號並設 readonly 狀態，再填效期
+    document.getElementById('log-lot').dispatchEvent(new Event('input'));
+  }
+
+  if (parsed.expiryDate) {
+    const expiryInp = document.getElementById('log-expiry');
+    if (expiryInp && !expiryInp.readOnly) expiryInp.value = parsed.expiryDate;
+  }
+
+  if (!parsed.lotNumber && !parsed.gtin) {
+    showToast('條碼格式無法辨識，請手動輸入', 'warn');
+  } else {
+    const p = PRODUCT_MAP[document.getElementById('log-product').value];
+    showToast(`✅ 掃碼成功${p ? '：' + p.name : ''}`);
+  }
+}
+
+// ════════════════════════════════
+// NAV
+// ════════════════════════════════
+function openNav()  { document.getElementById('nav-overlay').classList.add('open'); document.getElementById('nav-drawer').classList.add('open'); }
+function closeNav() { document.getElementById('nav-overlay').classList.remove('open'); document.getElementById('nav-drawer').classList.remove('open'); }
+
+// ════════════════════════════════
+// CHANGELOG FILTER BUTTON STYLES
+// ════════════════════════════════
+document.querySelectorAll('.cl-filter-btn').forEach(b => {
+  b.style.cssText = 'background:#F1F5F9;color:#64748B;border:1.5px solid transparent;transition:all .15s;';
+  b.addEventListener('mouseenter', () => { if (!b.classList.contains('active')) b.style.background='#E2E8F0'; });
+  b.addEventListener('mouseleave', () => { if (!b.classList.contains('active')) b.style.background='#F1F5F9'; });
+  b.classList.add('observer');
+});
+const clObserver = new MutationObserver(() => {
+  document.querySelectorAll('.cl-filter-btn').forEach(b => {
+    if (b.classList.contains('active')) { b.style.cssText='background:#EDE9FF;color:#7A75BB;border:1.5px solid #C4BFEA;font-weight:600;transition:all .15s;padding:4px 10px;border-radius:6px;font-size:12px;cursor:pointer;'; }
+    else { b.style.cssText='background:#F1F5F9;color:#64748B;border:1.5px solid transparent;font-weight:500;transition:all .15s;padding:4px 10px;border-radius:6px;font-size:12px;cursor:pointer;'; }
+  });
+});
+document.querySelectorAll('.cl-filter-btn').forEach(b => clObserver.observe(b, { attributes:true, attributeFilter:['class'] }));
+
+// ════════════════════════════════
+// INIT
+// ════════════════════════════════
+function onReady(fn) {
+  var domOk = document.readyState !== 'loading';
+  var fbOk = !!window.__fbDone;
+  if (domOk && fbOk) { fn(); return; }
+  var cnt = (domOk ? 0 : 1) + (fbOk ? 0 : 1);
+  var tick = function() { if (--cnt <= 0) fn(); };
+  if (!domOk) document.addEventListener('DOMContentLoaded', tick, { once: true });
+  if (!fbOk) window.addEventListener('fb-ready', tick, { once: true });
+}
+onReady(() => {
+  const d = new Date();
+  const days = ['日','一','二','三','四','五','六'];
+  document.getElementById('today-display').textContent =
+    `${d.getFullYear()}/${d.getMonth()+1}/${d.getDate()}（${days[d.getDay()]}）`;
+  document.querySelectorAll('.cl-filter-btn').forEach(b => {
+    const isActive = b.dataset.f === clFilter;
+    b.style.cssText = isActive
+      ? 'background:#EDE9FF;color:#7A75BB;border:1.5px solid #C4BFEA;font-weight:600;transition:all .15s;padding:4px 10px;border-radius:6px;font-size:12px;cursor:pointer;'
+      : 'background:#F1F5F9;color:#64748B;border:1.5px solid transparent;font-weight:500;transition:all .15s;padding:4px 10px;border-radius:6px;font-size:12px;cursor:pointer;';
+  });
+  render();
+});
+</script>
+</body>
+</html>

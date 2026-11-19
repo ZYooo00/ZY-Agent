@@ -1,0 +1,2774 @@
+﻿<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+<title>培養液管理系統 — 進貨記錄</title>
+<link rel="manifest" href="manifest.json">
+<meta name="theme-color" content="#9590D0">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<link rel="stylesheet" href="design.css">
+<script src="https://cdn.tailwindcss.com"></script>
+<script src="tailwind-config.js"></script>
+<link href="https://fonts.googleapis.com/css2?family=Figtree:wght@400;500;600;700&family=Noto+Sans+TC:wght@300;400;500;700&display=swap" rel="stylesheet">
+<script src="design.js" defer></script>
+<!-- Firebase bridge -->
+<script type="module">
+  import { initFirebaseApp, getJinhuoRecords, saveJinhuoRecord, voidJinhuoRecord, saveOrder, getOrders, appendKucunLog as fsLog, getStaffConfig, getProductsConfig, getVendorsConfig } from './firebase-service.js?v=21';
+  try { await initFirebaseApp(); } catch(e) { console.error('[Firebase] 初始化失敗', e); }
+  window._fb = { getJinhuoRecords, saveJinhuoRecord, voidJinhuoRecord, saveOrder, getOrders, fsLog, getStaffConfig, getProductsConfig, getVendorsConfig };
+  try {
+    const rows = await getProductsConfig();
+    if (typeof window.resolveProductsFromConfig === 'function') window.resolveProductsFromConfig(rows);
+  } catch (e) { console.warn('[products_config] 讀取失敗，使用內建預設', e); }
+  try {
+    const vendors = await getVendorsConfig();
+    if (typeof window.resolveVendorsFromConfig === 'function') window.resolveVendorsFromConfig(vendors);
+  } catch (e) { console.warn('[vendors_config] 讀取失敗，使用內建預設', e); }
+  window.__fbDone = true;
+  window.dispatchEvent(new CustomEvent('fb-ready'));
+</script>
+<script src="https://unpkg.com/html5-qrcode@2.3.8/html5-qrcode.min.js"></script>
+<style>
+  body { background:#F8FAFC; }
+
+  .vendor-group { background:white; border-radius:14px; border:1px solid #E2E8F0; overflow:hidden; }
+  .vendor-group-header { padding:11px 16px; background:#F8F7FD; border-bottom:1px solid #E2E4F4; display:flex; align-items:center; justify-content:space-between; }
+  .record-row { padding:13px 16px; border-bottom:1px solid #F1F5F9; }
+  .record-row:last-child { border-bottom:none; }
+
+  /* FAB */
+  #fab { position:fixed; bottom:24px; right:24px; width:56px; height:56px; border-radius:50%; background:#9590D0; color:white; box-shadow:0 4px 16px rgba(149,144,208,.45); display:flex; align-items:center; justify-content:center; cursor:pointer; z-index:30; transition:transform .15s,background .15s; font-size:24px; }
+  #fab:hover { background:#7A75BB; transform:scale(1.08); }
+  @media(min-width:768px){ #fab { display:none; } }
+
+  /* Scan modal */
+  #scan-modal { display:none; position:fixed; inset:0; background:rgba(0,0,0,.88); z-index:50; }
+  #scan-modal.open { display:block; }
+
+  /* Step 1: camera view */
+  #scan-step1 { height:100%; display:flex; flex-direction:column; align-items:center; justify-content:center; padding:16px; }
+  #html5qr-code-full-region { width:min(88vw,340px) !important; border-radius:14px; overflow:hidden; }
+  #html5qr-code-full-region img[alt="Info icon"] { display:none !important; }
+
+  /* 防止手機瀏覽器下拉重新整理 */
+  html, body { overscroll-behavior: none; }
+
+  /* Step 2: confirm bottom sheet */
+  #scan-step2 {
+    position:absolute; bottom:0; left:0; right:0;
+    min-height:65vh; max-height:91vh; overflow-y:auto;
+    background:white; border-radius:20px 20px 0 0;
+    transform:translateY(102%); transition:transform .3s cubic-bezier(.4,0,.2,1);
+  }
+  #scan-step2.open { transform:translateY(0); }
+
+  /* ── Tab bar ── */
+  .tab-bar { display:flex; gap:4px; margin-bottom:16px; border-bottom:2px solid #E2E8F0; }
+  .tab-btn { flex:1; padding:10px 4px; font-size:14px; font-weight:600; color:#94A3B8;
+             border:none; background:none; cursor:pointer; transition:color .15s;
+             border-bottom:2px solid transparent; margin-bottom:-2px; }
+  .tab-btn.active { color:#9590D0; border-bottom-color:#9590D0; }
+
+  /* ── Pending task card ── */
+  .pending-card { background:white; border:1px solid #E2E4F4; border-radius:12px;
+                  padding:12px 14px; margin-bottom:10px;
+                  box-shadow:0 1px 4px rgba(0,0,0,.05); }
+  .pending-card-meta { font-size:11px; color:#94A3B8; margin-bottom:6px; display:flex;
+                       align-items:center; gap:6px; flex-wrap:wrap; }
+  .pending-card-body { display:flex; align-items:center; justify-content:space-between; gap:8px; }
+  .pending-card-name { font-size:15px; font-weight:700; color:#1E293B; }
+  .pending-card-qty  { font-size:13px; color:#DC2626; font-weight:600; white-space:nowrap; }
+  .pending-card-btn  { flex-shrink:0; background:#EEF2FF; color:#4338CA; border:none;
+                       border-radius:8px; padding:6px 12px; font-size:12px; font-weight:700;
+                       cursor:pointer; white-space:nowrap; -webkit-tap-highlight-color:transparent;
+                       transition:background .15s; }
+  .pending-card-btn:hover { background:#E0E7FF; }
+  .pending-empty { text-align:center; padding:40px 20px; color:#94A3B8; }
+  .pending-empty-icon { font-size:40px; margin-bottom:8px; }
+  .pending-empty-text { font-size:14px; }
+
+  /* ── Tray inline qty stepper ── */
+  .qty-stepper { display:inline-flex; align-items:center; gap:4px; background:#F1F5F9; border-radius:8px; padding:2px 4px; }
+  .qty-btn { width:22px; height:22px; border:none; border-radius:6px; background:transparent; cursor:pointer;
+             font-size:14px; line-height:1; color:#64748B; display:flex; align-items:center; justify-content:center;
+             transition:background .12s; -webkit-tap-highlight-color:transparent; }
+  .qty-btn:hover { background:#E2E8F0; color:#1E293B; }
+  .qty-num { min-width:24px; text-align:center; font-size:13px; font-weight:700; color:#1E293B; }
+
+  /* ── scan-step2 PC centered modal ── */
+  @media(min-width:768px){
+    #scan-step2 {
+      position:fixed; bottom:auto; top:50%; left:50%; right:auto;
+      transform:translateX(-50%) translateY(-40%);
+      width:min(92vw,560px); min-height:auto; max-height:85vh;
+      border-radius:16px;
+      opacity:0; transition:opacity .2s,transform .2s; pointer-events:none;
+    }
+    #scan-step2.open {
+      transform:translateX(-50%) translateY(-50%);
+      opacity:1; pointer-events:all;
+    }
+  }
+
+  /* Compact form inputs for step 2 */
+  .sc-label { font-size:13px; font-weight:500; color:#475569; margin-bottom:5px; display:block; }
+  .sc-input {
+    width:100%; padding:10px 13px; border:1.5px solid #E2E8F0; border-radius:10px;
+    font-size:15px; font-family:'Noto Sans TC',sans-serif; background:white;
+    transition:border-color .15s; outline:none; min-height:42px; color:#0F172A;
+  }
+  .sc-input:focus { border-color:#9590D0; box-shadow:0 0 0 3px rgba(149,144,208,.12); }
+  select.sc-input {
+    appearance:none;
+    background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' fill='none' viewBox='0 0 24 24' stroke='%2394A3B8' stroke-width='2'%3E%3Cpath stroke-linecap='round' stroke-linejoin='round' d='M19 9l-7 7-7-7'/%3E%3C/svg%3E");
+    background-repeat:no-repeat; background-position:right 12px center; background-size:16px; padding-right:36px;
+  }
+
+  /* Tray bar */
+  #tray-bar { display:none; position:fixed; bottom:92px; left:0; right:0; z-index:28; padding:0 16px; pointer-events:none; }
+  #tray-bar.visible { display:block; }
+  #tray-bar-inner { max-width:520px; margin:0 auto; background:#1E293B; color:white; border-radius:14px; padding:11px 14px; display:flex; align-items:center; justify-content:space-between; gap:8px; box-shadow:0 4px 20px rgba(0,0,0,.3); pointer-events:all; }
+  @media(min-width:768px){ #tray-bar { bottom:24px; left:208px; right:auto; min-width:340px; } }
+
+  /* Tray drawer */
+  #tray-overlay { display:none; position:fixed; inset:0; background:rgba(0,0,0,.45); z-index:36; }
+  #tray-overlay.open { display:block; }
+  #tray-drawer { position:fixed; bottom:0; left:0; right:0; max-height:82vh; overflow-y:auto; background:white; border-radius:20px 20px 0 0; z-index:37; transform:translateY(102%); transition:transform .3s cubic-bezier(.4,0,.2,1); }
+  #tray-drawer.open { transform:translateY(0); }
+
+  /* Void sheet */
+  #void-overlay { display:none; position:fixed; inset:0; background:rgba(0,0,0,.5); z-index:48; }
+  #void-overlay.open { display:block; }
+  #void-modal { position:fixed; bottom:0; left:0; right:0; background:white; border-radius:20px 20px 0 0; z-index:49; transform:translateY(102%); transition:transform .3s cubic-bezier(.4,0,.2,1); }
+  #void-modal.open { transform:translateY(0); }
+
+  /* Edit sheet */
+  #edit-overlay { display:none; position:fixed; inset:0; background:rgba(0,0,0,.5); z-index:48; }
+  #edit-overlay.open { display:block; }
+  #edit-modal { position:fixed; bottom:0; left:0; right:0; background:white; border-radius:20px 20px 0 0; z-index:49; transform:translateY(102%); transition:transform .3s cubic-bezier(.4,0,.2,1); overflow-y:auto; max-height:90vh; }
+  #edit-modal.open { transform:translateY(0); }
+
+  @media(min-width:768px){
+    #void-modal, #edit-modal { bottom:auto; top:50%; left:50%; right:auto; transform:translateX(-50%) translateY(-40%); width:min(92vw,480px); border-radius:18px; opacity:0; transition:opacity .2s,transform .2s; pointer-events:none; }
+    #void-modal.open, #edit-modal.open { transform:translateX(-50%) translateY(-50%); opacity:1; pointer-events:all; }
+  }
+
+  /* 作廢記錄樣式 */
+  .record-voided { opacity:0.55; }
+  .record-voided .record-name { text-decoration:line-through; color:#94a3b8; }
+  .record-voided .record-meta { color:#94a3b8; }
+
+  /* Link order sheet */
+  #link-order-overlay { display:none; position:fixed; inset:0; background:rgba(0,0,0,.5); z-index:46; }
+  #link-order-overlay.open { display:block; }
+  #link-order-modal { position:fixed; bottom:0; left:0; right:0; background:white; border-radius:20px 20px 0 0; z-index:47; transform:translateY(102%); transition:transform .3s cubic-bezier(.4,0,.2,1); }
+  #link-order-modal.open { transform:translateY(0); }
+  @media(min-width:768px){
+    #link-order-modal { bottom:auto; top:50%; left:50%; right:auto; transform:translateX(-50%) translateY(-40%); width:min(92vw,480px); border-radius:18px; opacity:0; transition:opacity .2s,transform .2s; pointer-events:none; }
+    #link-order-modal.open { transform:translateX(-50%) translateY(-50%); opacity:1; pointer-events:all; }
+  }
+  /* Cancel pending sheet */
+  #cancel-overlay { display:none; position:fixed; inset:0; background:rgba(0,0,0,.5); z-index:48; }
+  #cancel-overlay.open { display:block; }
+  #cancel-modal { position:fixed; bottom:0; left:0; right:0; background:white; border-radius:20px 20px 0 0; z-index:49; transform:translateY(102%); transition:transform .3s cubic-bezier(.4,0,.2,1); }
+  #cancel-modal.open { transform:translateY(0); }
+  @media(min-width:768px){
+    #cancel-modal { bottom:auto; top:50%; left:50%; right:auto; transform:translateX(-50%) translateY(-40%); width:min(92vw,480px); border-radius:18px; opacity:0; transition:opacity .2s,transform .2s; pointer-events:none; }
+    #cancel-modal.open { transform:translateX(-50%) translateY(-50%); opacity:1; pointer-events:all; }
+  }
+  /* Review modal */
+  #review-overlay { display:none; position:fixed; inset:0; background:rgba(0,0,0,.5); z-index:44; }
+  #review-overlay.open { display:block; }
+  #review-modal { position:fixed; bottom:0; left:0; right:0; max-height:93vh; overflow-y:auto; background:white; border-radius:20px 20px 0 0; z-index:45; transform:translateY(102%); transition:transform .3s cubic-bezier(.4,0,.2,1); }
+  #review-modal.open { transform:translateY(0); }
+  @media(min-width:768px){
+    #review-modal { top:4%; bottom:auto; left:50%; right:auto; transform:translateX(-50%) translateY(20px); width:min(92vw,600px); max-height:92vh; border-radius:18px; opacity:0; transition:opacity .2s,transform .2s; pointer-events:none; }
+    #review-modal.open { transform:translateX(-50%) translateY(0); opacity:1; pointer-events:all; }
+  }
+
+  /* 102 alert overlay */
+  #alert-102-overlay { display:none; position:fixed; inset:0; background:rgba(0,0,0,.55); z-index:62; align-items:center; justify-content:center; padding:20px; }
+  #alert-102-overlay.open { display:flex; }
+
+  ::-webkit-scrollbar { width:4px; }
+  ::-webkit-scrollbar-track { background:transparent; }
+  ::-webkit-scrollbar-thumb { background:#CBD5E1; border-radius:4px; }
+</style>
+</head>
+<body>
+<!-- MOBILE NAV OVERLAY + DRAWER -->
+<div id="nav-overlay" onclick="closeNav()"></div>
+<div id="nav-drawer">
+  <div class="flex items-center gap-2 px-2 mb-4 pb-4 border-b border-slate-100">
+    <img src="icon-192.png" class="w-7 h-7 rounded-lg" alt="logo">
+    <span class="heading font-semibold text-slate-800 text-sm">培養液管理系統</span>
+  </div>
+  <div class="space-y-0.5">
+    <div class="sidebar-link" onclick="location.href='gupan.html'"><svg class="w-4 h-4 flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 012-2h2a2 2 0 012 2m-6 9l2 2 4-4"/></svg>明日估盤</div>
+    <div class="sidebar-link" onclick="location.href='beipan.html'"><svg class="w-4 h-4 flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19.428 15.428a2 2 0 00-1.022-.547l-2.387-.477a6 6 0 00-3.86.517l-.318.158a6 6 0 01-3.86.517L6.05 15.21a2 2 0 00-1.806.547M8 4h8l-1 1v5.172a2 2 0 00.586 1.414l5 5c1.26 1.26.367 3.414-1.415 3.414H4.828c-1.782 0-2.674-2.154-1.414-3.414l5-5A2 2 0 009 10.172V5L8 4z"/></svg>明日備盤</div>
+    <div class="sidebar-link" onclick="location.href='pandian.html'"><svg class="w-4 h-4 flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 012-2h2a2 2 0 012 2M9 12h6m-6 4h6"/></svg>盤點管理</div>
+    <div class="sidebar-link" onclick="location.href='order.html'"><svg class="w-4 h-4 flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M3 3h2l.4 2M7 13h10l4-8H5.4M7 13L5.4 5M7 13l-2.293 2.293c-.63.63-.184 1.707.707 1.707H17m0 0a2 2 0 100 4 2 2 0 000-4zm-8 2a2 2 0 11-4 0 2 2 0 014 0z"/></svg>訂貨管理</div>
+    <div class="sidebar-link" onclick="location.href='jinhuo.html'"><svg class="w-4 h-4 flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M20 7l-8-4-8 4m16 0l-8 4m8-4v10l-8 4m0-10L4 7m8 4v10M4 7v10l8 4"/></svg>進貨記錄</div>
+    <div class="sidebar-link" onclick="location.href='kucun.html'"><svg class="w-4 h-4 flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 19v-6a2 2 0 00-2-2H5a2 2 0 00-2 2v6a2 2 0 002 2h2a2 2 0 002-2zm0 0V9a2 2 0 012-2h2a2 2 0 012 2v10m-6 0a2 2 0 002 2h2a2 2 0 002-2m0 0V5a2 2 0 012-2h2a2 2 0 012 2v14a2 2 0 01-2 2h-2a2 2 0 01-2-2z"/></svg>庫存總覽</div>
+  </div>
+  <div class="mt-auto pt-4 border-t border-slate-100">
+    <div class="sidebar-link" onclick="location.href='admin.html'">
+      <svg fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M10.325 4.317c.426-1.756 2.924-1.756 3.35 0a1.724 1.724 0 002.573 1.066c1.543-.94 3.31.826 2.37 2.37a1.724 1.724 0 001.065 2.572c1.756.426 1.756 2.924 0 3.35a1.724 1.724 0 00-1.066 2.573c.94 1.543-.826 3.31-2.37 2.37a1.724 1.724 0 00-2.572 1.065c-.426 1.756-2.924 1.756-3.35 0a1.724 1.724 0 00-2.573-1.066c-1.543.94-3.31-.826-2.37-2.37a1.724 1.724 0 00-1.065-2.572c-1.756-.426-1.756-2.924 0-3.35a1.724 1.724 0 001.066-2.573c-.94-1.543.826-3.31 2.37-2.37.996.608 2.296.07 2.572-1.065z"/><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 12a3 3 0 11-6 0 3 3 0 016 0z"/></svg>
+      後台設定
+    </div>
+  </div>
+</div>
+
+<!-- FIXED HEADER -->
+<header id="app-header" class="fixed top-0 left-0 right-0 h-14 bg-white border-b border-slate-200 flex items-center justify-between px-4 z-30 shadow-sm">
+  <div class="flex items-center gap-3">
+    <button class="md:hidden w-9 h-9 flex items-center justify-center rounded-lg hover:bg-slate-100 text-slate-500 transition-colors" onclick="openNav()">
+      <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 6h16M4 12h16M4 18h16"/></svg>
+    </button>
+    <img src="icon-192.png" class="w-7 h-7 rounded-lg flex-shrink-0" alt="logo">
+    <span class="font-heading font-semibold text-slate-800 text-base">培養液管理系統</span>
+  </div>
+  <div class="flex items-center gap-3">
+    <span class="text-sm text-slate-500 tabular hidden md:block" id="today-display"></span>
+    <span id="fetch-time-badge" class="hidden items-center gap-1 text-xs text-slate-400 md:flex"></span>
+    <div class="w-8 h-8 rounded-full bg-primary-light flex items-center justify-center text-xs font-bold text-primary-dark">ZY</div>
+  </div>
+</header>
+
+<!-- LAYOUT -->
+<div class="flex min-h-screen pt-14">
+
+  <!-- DESKTOP SIDEBAR -->
+  <aside class="hidden md:flex fixed left-0 top-14 bottom-0 w-52 bg-white border-r border-slate-200 z-20 flex-col py-4 overflow-y-auto">
+    <div class="px-3 space-y-0.5">
+      <div class="sidebar-link" onclick="location.href='gupan.html'"><svg class="w-4 h-4 flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 012-2h2a2 2 0 012 2m-6 9l2 2 4-4"/></svg>明日估盤</div>
+      <div class="sidebar-link" onclick="location.href='beipan.html'"><svg class="w-4 h-4 flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19.428 15.428a2 2 0 00-1.022-.547l-2.387-.477a6 6 0 00-3.86.517l-.318.158a6 6 0 01-3.86.517L6.05 15.21a2 2 0 00-1.806.547M8 4h8l-1 1v5.172a2 2 0 00.586 1.414l5 5c1.26 1.26.367 3.414-1.415 3.414H4.828c-1.782 0-2.674-2.154-1.414-3.414l5-5A2 2 0 009 10.172V5L8 4z"/></svg>明日備盤</div>
+      <div class="sidebar-link" onclick="location.href='pandian.html'"><svg class="w-4 h-4 flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 012-2h2a2 2 0 012 2M9 12h6m-6 4h6"/></svg>盤點管理</div>
+      <div class="sidebar-link" onclick="location.href='order.html'"><svg class="w-4 h-4 flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M3 3h2l.4 2M7 13h10l4-8H5.4M7 13L5.4 5M7 13l-2.293 2.293c-.63.63-.184 1.707.707 1.707H17m0 0a2 2 0 100 4 2 2 0 000-4zm-8 2a2 2 0 11-4 0 2 2 0 014 0z"/></svg>訂貨管理</div>
+      <div class="sidebar-link" onclick="location.href='jinhuo.html'"><svg class="w-4 h-4 flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M20 7l-8-4-8 4m16 0l-8 4m8-4v10l-8 4m0-10L4 7m8 4v10M4 7v10l8 4"/></svg>進貨記錄</div>
+      <div class="sidebar-link" onclick="location.href='kucun.html'"><svg class="w-4 h-4 flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 19v-6a2 2 0 00-2-2H5a2 2 0 00-2 2v6a2 2 0 002 2h2a2 2 0 002-2zm0 0V9a2 2 0 012-2h2a2 2 0 012 2v10m-6 0a2 2 0 002 2h2a2 2 0 002-2m0 0V5a2 2 0 012-2h2a2 2 0 012 2v14a2 2 0 01-2 2h-2a2 2 0 01-2-2z"/></svg>庫存總覽</div>
+    </div>
+    <div class="mt-auto px-3 pt-4 border-t border-slate-100">
+      <div class="sidebar-link" onclick="location.href='admin.html'">
+        <svg class="w-4 h-4 flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M10.325 4.317c.426-1.756 2.924-1.756 3.35 0a1.724 1.724 0 002.573 1.066c1.543-.94 3.31.826 2.37 2.37a1.724 1.724 0 001.065 2.572c1.756.426 1.756 2.924 0 3.35a1.724 1.724 0 00-1.066 2.573c.94 1.543-.826 3.31-2.37 2.37a1.724 1.724 0 00-2.572 1.065c-.426 1.756-2.924 1.756-3.35 0a1.724 1.724 0 00-2.573-1.066c-1.543.94-3.31-.826-2.37-2.37a1.724 1.724 0 00-1.065-2.572c-1.756-.426-1.756-2.924 0-3.35a1.724 1.724 0 001.066-2.573c-.94-1.543.826-3.31 2.37-2.37.996.608 2.296.07 2.572-1.065z"/><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 12a3 3 0 11-6 0 3 3 0 016 0z"/></svg>後台設定
+      </div>
+    </div>
+  </aside>
+
+  <!-- MAIN -->
+  <main class="flex-1 min-w-0 md:ml-52 px-4 md:px-6 py-5 pb-28 md:pb-8">
+
+    <!-- Title row -->
+    <div class="flex items-start justify-between mb-5">
+      <div>
+        <h1 class="heading text-2xl font-bold text-slate-800 flex items-center gap-2">
+          <svg class="w-5 h-5 text-slate-400" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M5 8h14M5 8a2 2 0 110-4h14a2 2 0 110 4M5 8v10a2 2 0 002 2h10a2 2 0 002-2V8m-9 4h4"/></svg>
+          進貨記錄
+        </h1>
+        <p class="text-sm text-slate-500 mt-1">掃碼登記收貨批號，自動更新庫存並比對待收清單</p>
+      </div>
+      <div class="flex items-center gap-2" id="header-action-area">
+        <button onclick="startScan()" class="hidden md:flex items-center gap-2 bg-primary text-white px-4 py-2 rounded-xl text-sm font-semibold hover:bg-primary-dark transition-colors">
+          <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 4v1m6 11h2m-6 0h-2v4m0-11v3m0 0h.01M12 12h4.243m-4.243 0l3.536 3.536M12 12L8.464 8.464M12 12v.01"/></svg>掃碼收貨
+        </button>
+      </div>
+    </div>
+
+    <!-- Tab bar -->
+    <div class="tab-bar">
+      <button id="tab-btn-pending" class="tab-btn active" onclick="switchTab('pending')">📦 待收任務</button>
+      <button id="tab-btn-history" class="tab-btn" onclick="switchTab('history')">🕒 歷史紀錄</button>
+    </div>
+
+    <!-- Tab 1: Pending -->
+    <div id="tab-pending">
+      <div id="pending-list"></div>
+    </div>
+
+    <!-- Tab 2: History（含 filter bar + records，初始隱藏） -->
+    <div id="tab-history" style="display:none">
+      <!-- Filter bar -->
+      <div class="bg-white rounded-xl border border-slate-200 px-4 py-3 mb-4 flex items-center gap-3 flex-wrap">
+        <svg class="w-4 h-4 text-slate-400 flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M3 4a1 1 0 011-1h16a1 1 0 011 1v2.586a1 1 0 01-.293.707l-6.414 6.414a1 1 0 00-.293.707V17l-4 4v-6.586a1 1 0 00-.293-.707L3.293 7.293A1 1 0 013 6.586V4z"/></svg>
+        <span class="text-sm text-slate-500 font-medium">篩選：</span>
+        <select class="text-sm border border-slate-200 rounded-lg px-3 py-1.5 bg-slate-50 focus:outline-none focus:ring-2 focus:ring-primary min-h-[36px]" id="filter-vendor" onchange="renderRecords()">
+          <option value="">所有廠商</option>
+        </select>
+        <select class="text-sm border border-slate-200 rounded-lg px-3 py-1.5 bg-slate-50 focus:outline-none focus:ring-2 focus:ring-primary min-h-[36px]" id="filter-date" onchange="renderRecords()">
+          <option value="30">最近 30 天</option>
+          <option value="7">最近 7 天</option>
+          <option value="90">最近 3 個月</option>
+          <option value="0">全部</option>
+        </select>
+        <select class="text-sm border border-slate-200 rounded-lg px-3 py-1.5 bg-slate-50 focus:outline-none focus:ring-2 focus:ring-primary min-h-[36px]" id="sort-mode" onchange="renderRecords()">
+          <option value="date">依日期</option>
+          <option value="vendor">依廠商</option>
+        </select>
+        <span class="text-xs text-slate-400 ml-auto tabular" id="record-count"></span>
+      </div>
+      <!-- Records container -->
+      <div id="records-container"></div>
+    </div>
+
+  </main>
+</div>
+
+<!-- FAB (mobile) -->
+<div id="fab" onclick="startScan()">
+  <svg class="w-7 h-7" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2.5" d="M12 5v14M5 12h14"/></svg>
+</div>
+
+<!-- ══════════════════════════════════════════
+     SCAN MODAL  (Step 1 + Step 2)
+══════════════════════════════════════════ -->
+<div id="scan-modal">
+
+  <!-- Step 1: Camera -->
+  <div id="scan-step1">
+    <div class="mb-3 flex items-center justify-between w-full max-w-[360px]">
+      <span class="text-white font-semibold heading">掃描收貨條碼</span>
+      <div class="flex items-center gap-2">
+        <button id="scan-manual-btn" onclick="openManualEntry()" class="px-3 py-1.5 rounded-lg border border-white/50 text-white text-xs font-medium hover:bg-white/20 transition-colors">手動輸入</button>
+        <button onclick="stopScan()" class="w-9 h-9 flex items-center justify-center rounded-lg bg-white/15 text-white hover:bg-white/25">
+          <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"/></svg>
+        </button>
+      </div>
+    </div>
+    <div id="html5qr-code-full-region"></div>
+    <!-- Zoom 滑桿：啟動相機後才顯示，不支援 zoom 的裝置會自動隱藏 -->
+    <div id="zoom-wrap" class="hidden mt-3 w-full max-w-[360px] flex items-center gap-3 px-2">
+      <span class="text-white/60 text-xs whitespace-nowrap">🔍 縮放</span>
+      <input id="zoom-slider" type="range" min="1" max="4" step="0.1" value="1"
+        class="flex-1 accent-white" oninput="applyZoom(this.value)">
+      <span id="zoom-val" class="text-white/60 text-xs w-8 text-right">1×</span>
+    </div>
+    <!-- 切換鏡頭列：有多顆後置鏡頭時才顯示 -->
+    <div id="camera-switch-wrap" class="hidden mt-2 w-full max-w-[360px] flex items-center justify-between px-2">
+      <span id="camera-label" class="text-white/45 text-xs truncate max-w-[60%]">主鏡頭</span>
+      <button onclick="switchCamera()"
+        class="px-3 py-1 bg-white/10 border border-white/20 rounded-lg text-white text-xs font-medium hover:bg-white/20 active:bg-white/30 transition-colors whitespace-nowrap">
+        🔄 切換鏡頭
+      </button>
+    </div>
+    <div id="scan-status" class="mt-3 w-full max-w-[360px] bg-white/10 border border-white/20 rounded-xl px-4 py-3 text-center">
+      <p class="text-white/60 text-sm">對準包裝上的 QR Code 或條碼</p>
+      <p class="text-white/35 text-xs mt-1">距離條碼約 15–20 cm，對焦最清晰</p>
+    </div>
+    <!-- 拍照掃碼按鈕：暫時隱藏 -->
+    <input type="file" id="photo-scan-input" accept="image/*" capture="environment"
+      class="hidden" onchange="onPhotoScanFile(this)">
+  </div>
+
+  <!-- Step 2: Confirm (white bottom sheet) -->
+  <div id="scan-step2">
+    <!-- Drag handle -->
+    <div class="flex justify-center pt-3 pb-1">
+      <div class="w-10 h-1 bg-slate-200 rounded-full"></div>
+    </div>
+    <div class="px-5 pb-6 pt-3">
+
+      <!-- Header -->
+      <div class="flex items-center justify-between mb-4">
+        <h3 class="heading font-semibold text-slate-800 text-base">確認收貨</h3>
+        <button onclick="stopScan()" class="w-8 h-8 flex items-center justify-center rounded-lg text-slate-400 hover:bg-slate-100">
+          <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"/></svg>
+        </button>
+      </div>
+
+      <!-- Product card (when GTIN matched) -->
+      <div id="s2-product-card" class="hidden mb-3"></div>
+
+      <!-- Product select (when GTIN unmatched or manual entry) -->
+      <div id="s2-product-select-wrap" class="hidden mb-3">
+        <label class="sc-label">品項名稱 *</label>
+        <select id="s2-product" class="sc-input" onchange="onScanProductChange()">
+          <option value="">選擇品項…</option>
+        </select>
+      </div>
+
+      <!-- Order match area -->
+      <div id="s2-order-area" class="mb-3"></div>
+
+      <!-- 批號 + 效期 + 數量 + 單位（手機 2-col，PC md:4-col） -->
+      <div class="grid grid-cols-2 md:grid-cols-4 gap-3 mb-4">
+        <div>
+          <label class="sc-label">批號</label>
+          <input type="text" id="s2-lot" class="sc-input" placeholder="掃碼或手填">
+        </div>
+        <div>
+          <label class="sc-label">廠商效期</label>
+          <input type="date" id="s2-expiry" class="sc-input">
+        </div>
+        <div>
+          <label class="sc-label">數量 *</label>
+          <input type="number" id="s2-qty" class="sc-input" min="1" step="1" placeholder="1" inputmode="numeric" onfocus="this.select()" onclick="this.select()">
+        </div>
+        <div>
+          <label class="sc-label">單位</label>
+          <div id="s2-unit" class="sc-input bg-slate-50 flex items-center text-slate-500 text-sm" style="min-height:42px">—</div>
+        </div>
+      </div>
+
+      <!-- Subtle action links -->
+      <div class="flex gap-5 mb-3 text-xs text-slate-400">
+        <button onclick="toggleQualityNote()" class="underline hover:text-orange-500 transition-colors">品質 / 包裝異常…</button>
+        <button onclick="toggleReject()" class="underline hover:text-red-500 transition-colors">拒收此品項</button>
+      </div>
+
+      <!-- Quality anomaly note (hidden by default) -->
+      <div id="s2-quality-wrap" class="hidden mb-3">
+        <label class="sc-label text-orange-600">異常說明</label>
+        <input type="text" id="s2-quality-note" class="sc-input" placeholder="如：凹損、包裝破損、溫控異常">
+      </div>
+
+      <!-- Reject reason (hidden by default) -->
+      <div id="s2-reject-wrap" class="hidden mb-3 bg-red-50 border border-red-200 rounded-xl p-3">
+        <p class="text-sm font-semibold text-red-700 mb-2">⚠ 拒收：此品項數量記為 0</p>
+        <label class="sc-label text-red-700">拒收原因 *</label>
+        <input type="text" id="s2-reject-reason" class="sc-input" placeholder="如：效期不符、外包裝破損">
+      </div>
+
+      <!-- Hidden state fields -->
+      <input type="hidden" id="s2-parent-id">
+      <input type="hidden" id="s2-order-id">
+      <input type="hidden" id="s2-ordered-qty">
+      <input type="hidden" id="s2-ordered-at">
+      <input type="hidden" id="s2-ordered-by">
+      <input type="hidden" id="s2-raw">
+      <details class="mt-2">
+        <summary class="text-xs text-slate-300 cursor-pointer select-none">原始條碼 ▾</summary>
+        <p id="s2-raw-display" class="text-[11px] text-slate-400 mt-1 break-all font-mono leading-relaxed"></p>
+        <p id="s2-parse-debug" class="text-[11px] text-slate-400 mt-1 break-all font-mono leading-relaxed"></p>
+      </details>
+
+      <!-- Buttons -->
+      <div class="flex gap-3 mt-4">
+        <button onclick="retryScan()" class="flex-1 py-3 border border-slate-200 text-slate-600 font-semibold rounded-xl text-sm hover:bg-slate-50 transition-colors">重新掃</button>
+        <button onclick="addToTray()" class="flex-[2] py-3 bg-primary text-white font-semibold rounded-xl text-sm hover:bg-primary-dark transition-colors">加入暫存</button>
+      </div>
+
+    </div>
+  </div>
+</div>
+
+<!-- ══════════════════════════════════════════
+     TRAY BAR  (sticky above FAB)
+══════════════════════════════════════════ -->
+<div id="tray-bar">
+  <div id="tray-bar-inner">
+    <div class="flex items-center gap-2 cursor-pointer" onclick="openTrayDrawer()">
+      <div class="w-6 h-6 bg-primary rounded-full flex items-center justify-center text-xs font-bold flex-shrink-0" id="tray-count-bubble">0</div>
+      <span class="text-sm font-medium">本次暫存 <span id="tray-count">0</span> 筆</span>
+    </div>
+    <button onclick="openReview()" class="flex items-center gap-1.5 bg-primary hover:bg-primary-dark text-white text-sm font-semibold px-4 py-2 rounded-xl transition-colors flex-shrink-0">
+      審核 &amp; 入庫
+      <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2.5" d="M9 5l7 7-7 7"/></svg>
+    </button>
+  </div>
+</div>
+
+<!-- ══════════════════════════════════════════
+     TRAY DRAWER  (bottom sheet)
+══════════════════════════════════════════ -->
+<div id="tray-overlay" onclick="closeTrayDrawer()"></div>
+<div id="tray-drawer">
+  <!-- Drag handle + header -->
+  <div class="flex justify-center pt-3 pb-1">
+    <div class="w-10 h-1 bg-slate-200 rounded-full"></div>
+  </div>
+  <div class="flex items-center justify-between px-5 py-3 border-b border-slate-100">
+    <h3 class="heading font-semibold text-slate-800">暫存清單 <span id="tray-drawer-count" class="text-primary">0</span> 筆</h3>
+    <button onclick="closeTrayDrawer()" class="w-8 h-8 flex items-center justify-center rounded-lg text-slate-400 hover:bg-slate-100">
+      <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"/></svg>
+    </button>
+  </div>
+  <!-- List -->
+  <div id="tray-list" class="px-4 py-2"></div>
+  <!-- Footer -->
+  <div class="px-4 py-3 border-t border-slate-100 flex gap-3">
+    <button onclick="closeTrayDrawer(); startScan();" class="flex-1 py-3 border border-slate-200 text-slate-600 font-semibold rounded-xl text-sm hover:bg-slate-50 transition-colors">繼續掃碼</button>
+    <button onclick="openReview()" class="flex-[2] py-3 bg-primary text-white font-semibold rounded-xl text-sm hover:bg-primary-dark transition-colors">審核 &amp; 入庫 →</button>
+  </div>
+</div>
+
+<!-- ══════════════════════════════════════════
+     REVIEW MODAL  (batch confirm)
+══════════════════════════════════════════ -->
+<!-- VOID SHEET -->
+<div id="void-overlay" onclick="closeVoidSheet()"></div>
+<div id="void-modal">
+  <div class="px-5 pt-5 pb-3 border-b border-slate-100 flex items-center justify-between">
+    <div>
+      <h2 class="font-semibold text-slate-800 text-base">作廢此筆紀錄</h2>
+      <p id="void-product-name" class="text-sm text-slate-500 mt-0.5"></p>
+    </div>
+    <button onclick="closeVoidSheet()" class="w-8 h-8 rounded-lg flex items-center justify-center text-slate-400 hover:bg-slate-100">✕</button>
+  </div>
+  <div id="void-order-warning" class="hidden mx-5 mt-4 bg-orange-50 border border-orange-200 rounded-xl px-4 py-3 text-sm text-orange-700">
+    ⚠ 此筆已串接訂單，作廢後將自動扣回已收數量。
+  </div>
+  <div class="px-5 py-4 space-y-3">
+    <div>
+      <label class="text-xs font-medium text-slate-600 mb-1 block">作廢者姓名 *</label>
+      <input id="void-by" type="text" class="w-full border border-slate-200 rounded-xl px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-primary" placeholder="請輸入姓名">
+    </div>
+    <div>
+      <label class="text-xs font-medium text-slate-600 mb-1 block">作廢原因 *</label>
+      <input id="void-reason" type="text" class="w-full border border-slate-200 rounded-xl px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-primary" placeholder="例如：誤按、品項錯誤">
+    </div>
+  </div>
+  <div class="px-5 pb-6 flex gap-3">
+    <button onclick="closeVoidSheet()" class="flex-1 py-2.5 border border-slate-200 text-slate-500 font-medium rounded-xl text-sm hover:bg-slate-50 transition-colors">取消</button>
+    <button onclick="confirmVoid()" class="flex-1 py-2.5 bg-red-500 text-white font-semibold rounded-xl text-sm hover:bg-red-600 transition-colors">確認作廢</button>
+  </div>
+</div>
+
+<!-- CANCEL PENDING SHEET -->
+<div id="cancel-overlay" onclick="closeCancelSheet()"></div>
+<div id="cancel-modal">
+  <div class="px-5 pt-5 pb-3 border-b border-slate-100 flex items-center justify-between">
+    <div>
+      <h2 class="font-semibold text-slate-800 text-base">🚫 取消剩餘待收</h2>
+      <p id="cancel-product-name" class="text-sm text-slate-500 mt-0.5"></p>
+    </div>
+    <button onclick="closeCancelSheet()" class="w-8 h-8 rounded-lg flex items-center justify-center text-slate-400 hover:bg-slate-100">✕</button>
+  </div>
+  <div class="px-5 py-4 space-y-3">
+    <div>
+      <label class="text-xs font-medium text-slate-600 mb-1 block">取消人員 *</label>
+      <select id="cancel-by" class="w-full border border-slate-200 rounded-xl px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-primary">
+        <option value="">請選擇</option>
+      </select>
+    </div>
+    <div>
+      <label class="text-xs font-medium text-slate-600 mb-1 block">取消時間 *</label>
+      <input id="cancel-at" type="datetime-local" class="w-full border border-slate-200 rounded-xl px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-primary">
+    </div>
+    <div>
+      <label class="text-xs font-medium text-slate-600 mb-1 block">取消原因（可選）</label>
+      <input id="cancel-reason" type="text" class="w-full border border-slate-200 rounded-xl px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-primary" placeholder="例：廠商通知缺貨、已改向其他廠商採購">
+    </div>
+  </div>
+  <div class="px-5 pb-6 flex gap-3">
+    <button onclick="closeCancelSheet()" class="flex-1 py-2.5 border border-slate-200 text-slate-500 font-medium rounded-xl text-sm hover:bg-slate-50 transition-colors">返回</button>
+    <button onclick="confirmCancelItem()" class="flex-1 py-2.5 bg-red-500 text-white font-semibold rounded-xl text-sm hover:bg-red-600 transition-colors">確認取消待收</button>
+  </div>
+</div>
+
+<!-- EDIT SHEET -->
+<div id="edit-overlay" onclick="closeEditSheet()"></div>
+<div id="edit-modal">
+  <div class="px-5 pt-5 pb-3 border-b border-slate-100 flex items-center justify-between">
+    <div>
+      <h2 class="font-semibold text-slate-800 text-base">修改進貨記錄</h2>
+      <p id="edit-product-name" class="text-sm text-slate-500 mt-0.5"></p>
+    </div>
+    <button onclick="closeEditSheet()" class="w-8 h-8 rounded-lg flex items-center justify-center text-slate-400 hover:bg-slate-100">✕</button>
+  </div>
+  <div class="px-5 py-4 space-y-3">
+    <div>
+      <label class="text-xs font-medium text-slate-500 mb-1 block">批號</label>
+      <input id="edit-lot" type="text" class="w-full border border-slate-200 rounded-xl px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-primary" placeholder="—">
+    </div>
+    <div>
+      <label class="text-xs font-medium text-slate-500 mb-1 block">效期</label>
+      <input id="edit-expiry" type="date" class="w-full border border-slate-200 rounded-xl px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-primary">
+    </div>
+    <div>
+      <label class="text-xs font-medium text-slate-500 mb-1 block">備註</label>
+      <input id="edit-note" type="text" class="w-full border border-slate-200 rounded-xl px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-primary" placeholder="—">
+    </div>
+    <div id="edit-old-expiry-warning" class="hidden bg-orange-50 border border-orange-200 rounded-xl px-4 py-3">
+      <label class="text-xs font-medium text-orange-700 mb-1 block">效期早於現有庫存 — 說明原因 *（必填）</label>
+      <input id="edit-old-expiry-reason" type="text" class="w-full border border-orange-300 rounded-lg px-3 py-1.5 text-sm focus:outline-none focus:ring-2 focus:ring-orange-300" placeholder="例如：FIFO 確認、舊批次補充">
+    </div>
+    <hr class="border-slate-100">
+    <div>
+      <label class="text-xs font-medium text-slate-600 mb-1 block">修改者姓名 *</label>
+      <input id="edit-by" type="text" class="w-full border border-slate-200 rounded-xl px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-primary" placeholder="請輸入姓名">
+    </div>
+    <div id="edit-history-section" class="hidden">
+      <button onclick="toggleEditHistory()" class="text-xs text-slate-400 underline">查看修改歷程</button>
+      <div id="edit-history-list" class="hidden mt-2 space-y-1.5"></div>
+    </div>
+  </div>
+  <div class="px-5 pb-6 flex gap-3">
+    <button onclick="closeEditSheet()" class="flex-1 py-2.5 border border-slate-200 text-slate-500 font-medium rounded-xl text-sm hover:bg-slate-50 transition-colors">取消</button>
+    <button onclick="confirmEdit()" class="flex-1 py-2.5 bg-primary text-white font-semibold rounded-xl text-sm hover:bg-primary-dark transition-colors">儲存修改</button>
+  </div>
+</div>
+
+<div id="link-order-overlay" onclick="closeLinkOrderSheet()"></div>
+<div id="link-order-modal">
+  <div class="px-5 pt-5 pb-3 border-b border-slate-100 flex items-center justify-between">
+    <div>
+      <h2 class="heading font-semibold text-slate-800 text-base">串接訂單</h2>
+      <p id="link-order-product-name" class="text-sm text-slate-500 mt-0.5"></p>
+    </div>
+    <button onclick="closeLinkOrderSheet()" class="w-8 h-8 rounded-lg flex items-center justify-center text-slate-400 hover:bg-slate-100">✕</button>
+  </div>
+  <div id="link-order-list" class="px-5 py-4 space-y-2 overflow-y-auto max-h-60"></div>
+  <div class="px-5 pb-6 pt-2 flex flex-col gap-2">
+    <button onclick="confirmLink()" class="w-full py-3 bg-primary text-white font-semibold rounded-xl text-sm hover:bg-primary-dark transition-colors">確認串接</button>
+    <button id="link-mark-gift-btn" onclick="markAsGift()" class="w-full py-2.5 bg-slate-100 text-slate-500 font-medium rounded-xl text-sm hover:bg-slate-200 transition-colors">標記為試用品</button>
+    <button id="link-cancel-gift-btn" onclick="cancelGift()" class="hidden w-full py-2.5 bg-orange-50 text-orange-700 border border-orange-200 font-medium rounded-xl text-sm hover:bg-orange-100 transition-colors">取消試用品標記</button>
+    <button onclick="goToOrderPage()" class="w-full py-2.5 bg-sky-50 text-sky-700 border border-sky-200 font-medium rounded-xl text-sm hover:bg-sky-100 transition-colors">補訂單資訊 →</button>
+  </div>
+</div>
+
+<div id="review-overlay" onclick="closeReview()"></div>
+<div id="review-modal">
+  <div class="flex justify-center pt-3 pb-1 md:hidden">
+    <div class="w-10 h-1 bg-slate-200 rounded-full"></div>
+  </div>
+  <div class="px-5 pt-4 pb-2 flex items-center justify-between border-b border-slate-100">
+    <h2 class="heading font-semibold text-slate-800 text-base">審核本次進貨（<span id="review-count">0</span> 筆）</h2>
+    <button onclick="closeReview()" class="w-8 h-8 flex items-center justify-center rounded-lg text-slate-400 hover:bg-slate-100">
+      <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"/></svg>
+    </button>
+  </div>
+  <div id="review-content" class="px-5 pt-4 pb-2"></div>
+  <div class="px-5 pb-8 pt-3 flex gap-3 border-t border-slate-100">
+    <button onclick="closeReviewToTray()" class="flex-1 py-3 border border-slate-200 text-slate-600 font-semibold rounded-xl text-sm hover:bg-slate-50 transition-colors">返回修改</button>
+    <button onclick="batchSaveAll()" class="flex-[2] py-3 bg-primary text-white font-semibold rounded-xl text-sm hover:bg-primary-dark transition-colors">批次新增</button>
+  </div>
+</div>
+
+<!-- ══════════════════════════════════════════
+     102 QC ALERT
+══════════════════════════════════════════ -->
+<div id="alert-102-overlay">
+  <div class="bg-white rounded-2xl p-6 max-w-xs w-full shadow-2xl">
+    <div class="flex items-center gap-3 mb-3">
+      <div class="w-10 h-10 rounded-full bg-orange-100 flex items-center justify-center flex-shrink-0">
+        <svg class="w-5 h-5 text-orange-500" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z"/></svg>
+      </div>
+      <h3 class="heading font-semibold text-slate-800" id="alert-102-title">102 到貨提醒</h3>
+    </div>
+    <p class="text-sm text-slate-600 mb-5" id="alert-102-text">到貨後 3 天內（禮拜日順延）需新增 <strong>TE QC 盤 +1</strong></p>
+    <button onclick="close102Alert()" class="w-full py-2.5 bg-primary text-white font-semibold rounded-xl text-sm hover:bg-primary-dark transition-colors">了解，已記錄</button>
+  </div>
+</div>
+
+<script src="shared.js?v=24"></script>
+<script>
+
+// ── 人員名單（先用 shared.js 內建預設，Firebase ready 後嘗試改用 staff_config；本頁人員選單是動態產生，故不需要 repaint 函式）──
+let EFFECTIVE_STAFF_LIST = (typeof STAFF_LIST !== 'undefined' ? STAFF_LIST : []);
+async function resolveStaffList() {
+  try {
+    const rows = await window._fb?.getStaffConfig?.();
+    if (!rows || !rows.length) return;
+    EFFECTIVE_STAFF_LIST = rows.filter(r => r.active !== false)
+      .sort((a, b) => (a.sortOrder ?? 0) - (b.sortOrder ?? 0))
+      .map(r => r.name);
+  } catch (e) {
+    console.warn('[resolveStaffList] 讀取 staff_config 失敗，使用程式內建預設', e);
+  }
+}
+if (window.__fbDone) resolveStaffList();
+else window.addEventListener('fb-ready', resolveStaffList, { once: true });
+
+// ───────────────────────────────────────
+// STATE
+// ───────────────────────────────────────
+
+let records = [];
+let scanResult = null;
+let html5QrCode = null;
+let sessionTray = JSON.parse(localStorage.getItem('session-tray') || '[]');
+let _cameraDevices = [];  // 枚舉到的後置鏡頭清單
+let _cameraIdx    = 0;    // 目前使用的鏡頭 index
+function saveTray() { localStorage.setItem('session-tray', JSON.stringify(sessionTray)); }
+let editingTrayIdx = -1; // -1 = adding new; >=0 = editing tray item at this index
+let isQuickReceiveMode = false;
+
+// ───────────────────────────────────────
+// INIT
+// ───────────────────────────────────────
+
+function onReady(fn) {
+  var domOk = document.readyState !== 'loading';
+  var fbOk = !!window.__fbDone;
+  if (domOk && fbOk) { fn(); return; }
+  var cnt = (domOk ? 0 : 1) + (fbOk ? 0 : 1);
+  var tick = function() { if (--cnt <= 0) fn(); };
+  if (!domOk) document.addEventListener('DOMContentLoaded', tick, { once: true });
+  if (!fbOk) window.addEventListener('fb-ready', tick, { once: true });
+}
+onReady(async function() {
+  initDate();
+  await loadRecords();
+  buildScanProductSelect();
+  buildVendorFilter();
+  renderRecords();
+  checkInterruptedSubmit();
+  renderTray();
+  renderExpectedDeliveries();
+});
+
+// 偵測「上次收貨送出到一半就離開頁面」的情況，避免暫存匣被無聲重新送出造成重複紀錄
+function checkInterruptedSubmit() {
+  if (!localStorage.getItem('session-tray-submitting')) return;
+  localStorage.removeItem('session-tray-submitting');
+  if (sessionTray.length === 0) return;
+  const keepTray = confirm('上次收貨可能因網路或重新整理中斷。\n\n請先檢查下方「歷史紀錄」是否已有剛才的資料。\n\n若確定沒送出成功，請點「確定」恢復暫存匣；若已成功，請點「取消」清空暫存。');
+  if (!keepTray) { sessionTray = []; saveTray(); }
+}
+
+function initDate() {
+  const now = new Date();
+  const days = ['日','一','二','三','四','五','六'];
+  const el = document.getElementById('today-display');
+  if (el) el.textContent = `${now.getFullYear()}/${p2(now.getMonth()+1)}/${p2(now.getDate())} (${days[now.getDay()]})`;
+}
+
+function p2(n) { return String(n).padStart(2,'0'); }
+
+function fmt(d) { return d ? d.replace(/-/g,'/') : ''; }
+
+function escHtml(s) {
+  return String(s||'').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');
+}
+
+// ───────────────────────────────────────
+// LOCAL STORAGE
+// ───────────────────────────────────────
+
+async function loadRecords() {
+  try { records = await window._fb.getJinhuoRecords(); }
+  catch { records = []; }
+}
+
+function saveRecords() {
+  localStorage.setItem('jinhuo-records', JSON.stringify(records));
+}
+
+// ───────────────────────────────────────
+// ORDER HELPERS
+// ───────────────────────────────────────
+
+function loadPendingOrdersForProduct(productId) {
+  try {
+    const history = JSON.parse(localStorage.getItem('order-history') || '[]');
+    const product = PRODUCTS.find(p => p.id === productId);
+    if (!product) return [];
+    const results = [];
+    history.forEach(order => {
+      if (!['pending', 'partial'].includes(order.status)) return;
+      (order.orders || []).forEach(item => {
+        const remaining = item.orderQty - (item.receivedQty || 0);
+        if (remaining <= 0) return;
+        if (!product.gupanId || item.orderId !== product.gupanId) return;
+        results.push({
+          parentId: order.id || '',
+          orderId: item.orderId,
+          name: item.name,
+          orderedQty: item.orderQty,
+          receivedQty: item.receivedQty || 0,
+          pendingQty: remaining,
+          orderedBy: order.orderedBy || '',
+          orderedAt: order.date || '',
+        });
+      });
+    });
+    // FIFO：最舊的訂單先處理
+    return results.sort((a, b) => (a.orderedAt || '').localeCompare(b.orderedAt || ''));
+  } catch { return []; }
+}
+
+async function updateOrderStatus(orderId, qty, parentId = null) {
+  try {
+    let history = [];
+    try {
+      history = await window._fb.getOrders();
+      localStorage.setItem('order-history', JSON.stringify(history));
+    } catch(e) {
+      history = JSON.parse(localStorage.getItem('order-history') || '[]');
+    }
+    let modifiedOrder = null;
+
+    if (parentId) {
+      // 精確模式：直接找 order.id === parentId 的那張訂單
+      const order = history.find(o => o.id === parentId);
+      if (order && ['pending', 'partial'].includes(order.status)) {
+        const item = order.orders.find(o => o.orderId === orderId);
+        if (item) {
+          const remaining = (item.orderQty||0) - (item.receivedQty || 0) - (item.cancelledQty||0);
+          if (remaining > 0) {
+            item.receivedQty = (item.receivedQty || 0) + Math.min(qty, remaining);
+            _recalcOrderStatus(order);
+            modifiedOrder = order;
+          }
+        }
+      }
+    } else {
+      // FIFO fallback（掃碼路徑無 parentId）：從最舊訂單往前找
+      for (let i = history.length - 1; i >= 0; i--) {
+        const order = history[i];
+        if (!['pending', 'partial'].includes(order.status)) continue;
+        const item = order.orders.find(o => o.orderId === orderId);
+        if (!item) continue;
+        const remaining = (item.orderQty||0) - (item.receivedQty || 0) - (item.cancelledQty||0);
+        if (remaining <= 0) continue;
+        item.receivedQty = (item.receivedQty || 0) + Math.min(qty, remaining);
+        _recalcOrderStatus(order);
+        modifiedOrder = order;
+        break;
+      }
+    }
+
+    localStorage.setItem('order-history', JSON.stringify(history));
+    if (modifiedOrder) await window._fb.saveOrder(modifiedOrder);
+  } catch {}
+}
+
+// ─── CANCEL PENDING SHEET ─────────────────────────────────
+let _cancelParentId = null;
+let _cancelItemOrderId = null;
+
+function openCancelSheet(parentId, itemOrderId, itemName, remaining) {
+  _cancelParentId = parentId;
+  _cancelItemOrderId = itemOrderId;
+  document.getElementById('cancel-product-name').textContent = `${itemName}　待收 ${remaining} 瓶`;
+  // 填人員下拉
+  const sel = document.getElementById('cancel-by');
+  sel.innerHTML = '<option value="">請選擇</option>' +
+    EFFECTIVE_STAFF_LIST.map(n => `<option>${n}</option>`).join('');
+  // 預設現在時間（台北 UTC+8）
+  const now = new Date(Date.now() + 8*3600000);
+  document.getElementById('cancel-at').value = now.toISOString().slice(0,16);
+  document.getElementById('cancel-reason').value = '';
+  document.getElementById('cancel-overlay').classList.add('open');
+  document.getElementById('cancel-modal').classList.add('open');
+}
+
+function closeCancelSheet() {
+  document.getElementById('cancel-overlay').classList.remove('open');
+  document.getElementById('cancel-modal').classList.remove('open');
+  _cancelParentId = null;
+  _cancelItemOrderId = null;
+}
+
+async function confirmCancelItem() {
+  const by = document.getElementById('cancel-by').value.trim();
+  const at = document.getElementById('cancel-at').value;
+  const reason = document.getElementById('cancel-reason').value.trim();
+  if (!by) { showToast('請選擇取消人員', 'warn'); return; }
+  if (!at) { showToast('請填寫取消時間', 'warn'); return; }
+  try {
+    // 動作前重新抓最新資料，避免蓋掉其他裝置同時寫入的異動（跟 updateOrderStatus() 同一套防呆）
+    let history = [];
+    try {
+      history = await window._fb.getOrders();
+      localStorage.setItem('order-history', JSON.stringify(history));
+    } catch(e) {
+      history = JSON.parse(localStorage.getItem('order-history') || '[]');
+    }
+    const order = history.find(o => o.id === _cancelParentId);
+    if (!order) { showToast('找不到對應訂單', 'warn'); return; }
+    const item = (order.orders || []).find(o => o.orderId === _cancelItemOrderId);
+    if (!item) { showToast('找不到對應品項', 'warn'); return; }
+    const remaining = (item.orderQty || 0) - (item.receivedQty || 0) - (item.cancelledQty || 0);
+    if (remaining <= 0) { showToast('此品項已無待收數量', 'warn'); return; }
+    item.cancelledQty = (item.cancelledQty || 0) + remaining;
+    item.cancelledBy = by;
+    item.cancelledAt = at;
+    item.cancelReason = reason || null;
+    _recalcOrderStatus(order);
+    localStorage.setItem('order-history', JSON.stringify(history));
+    await window._fb.saveOrder(order);
+    closeCancelSheet();
+    showToast('已取消此品項的剩餘待收', 'ok');
+    renderExpectedDeliveries();
+    renderCancelledHistory();
+  } catch(e) {
+    showToast('取消失敗，請重試', 'warn');
+  }
+}
+
+async function undoCancelItem(parentId, itemOrderId) {
+  if (!confirm('確定要撤銷此取消？品項將恢復到待收清單。')) return;
+  try {
+    // 動作前重新抓最新資料，避免蓋掉其他裝置同時寫入的異動（跟 updateOrderStatus() 同一套防呆）
+    let history = [];
+    try {
+      history = await window._fb.getOrders();
+      localStorage.setItem('order-history', JSON.stringify(history));
+    } catch(e) {
+      history = JSON.parse(localStorage.getItem('order-history') || '[]');
+    }
+    const order = history.find(o => o.id === parentId);
+    if (!order) { showToast('找不到對應訂單', 'warn'); return; }
+    const item = (order.orders || []).find(o => o.orderId === itemOrderId);
+    if (!item) { showToast('找不到對應品項', 'warn'); return; }
+    delete item.cancelledQty;
+    delete item.cancelledBy;
+    delete item.cancelledAt;
+    delete item.cancelReason;
+    _recalcOrderStatus(order);
+    // 若訂單狀態是 closed，撤銷後可能需要回到 pending/partial
+    if (order.status === 'closed') {
+      const anyRemaining = order.orders.some(o => {
+        const rem = (o.orderQty||0) - (o.receivedQty||0) - (o.cancelledQty||0);
+        return rem > 0;
+      });
+      if (anyRemaining) {
+        const anyReceived = order.orders.some(o => (o.receivedQty||0) > 0);
+        order.status = anyReceived ? 'partial' : 'pending';
+      }
+    }
+    localStorage.setItem('order-history', JSON.stringify(history));
+    await window._fb.saveOrder(order);
+    showToast('已撤銷取消，品項恢復待收', 'ok');
+    renderExpectedDeliveries();
+    renderCancelledHistory();
+  } catch(e) {
+    showToast('撤銷失敗，請重試', 'warn');
+  }
+}
+
+function _recalcOrderStatus(order) {
+  const allDone = order.orders.every(o => {
+    const rem = (o.orderQty||0) - (o.receivedQty||0) - (o.cancelledQty||0);
+    return rem <= 0;
+  });
+  const anyReceived = order.orders.some(o => (o.receivedQty||0) > 0);
+  order.status = allDone ? 'closed' : (anyReceived ? 'partial' : 'pending');
+}
+
+function renderCancelledHistory() { renderRecords(); }
+
+function getMaxExpiry(productId) {
+  const match = records.filter(r => r.productId === productId && r.expiryDate && !r.isVoided);
+  if (!match.length) return null;
+  return match.reduce((max, r) => r.expiryDate > max ? r.expiryDate : max, '');
+}
+
+// ───────────────────────────────────────
+// RENDER RECORDS
+// ───────────────────────────────────────
+
+function buildVendorFilter() {
+  const sel = document.getElementById('filter-vendor');
+  VENDORS.forEach(v => {
+    const opt = document.createElement('option');
+    opt.value = v; opt.textContent = v;
+    sel.appendChild(opt);
+  });
+}
+
+function renderRecords() {
+  const vendorFilter = document.getElementById('filter-vendor')?.value || '';
+  const dateRange = parseInt(document.getElementById('filter-date')?.value || '30');
+  const sortMode = document.getElementById('sort-mode')?.value || 'date';
+
+  // 取消待收偽紀錄：從 order-history 撈出 cancelledQty > 0 的品項，混入時間軸
+  const cancelPseudo = [];
+  try {
+    const orderHistory = JSON.parse(localStorage.getItem('order-history') || '[]');
+    orderHistory.forEach(order => {
+      (order.orders || []).forEach(item => {
+        if ((item.cancelledQty || 0) > 0 && item.cancelledAt) {
+          cancelPseudo.push({
+            id: `cancel-${order.id}-${item.orderId}`,
+            isCancelRecord: true,
+            productName: item.name,
+            receivedAt: item.cancelledAt.slice(0, 10),
+            receivedBy: item.cancelledBy || '—',
+            cancelledAt: item.cancelledAt,
+            cancelledBy: item.cancelledBy || '—',
+            cancelledQty: item.cancelledQty,
+            cancelReason: item.cancelReason,
+            orderQty: item.orderQty,
+            receivedQty: item.receivedQty || 0,
+            unit: item.unit || '',
+            vendor: item.vendor || '未知廠商',
+            orderId: item.orderId,
+            parentId: order.id,
+          });
+        }
+      });
+    });
+  } catch {}
+
+  let filtered = [...records, ...cancelPseudo];
+  if (vendorFilter) filtered = filtered.filter(r => r.vendor === vendorFilter);
+  if (dateRange > 0) {
+    const cutoff = new Date(); cutoff.setDate(cutoff.getDate() - dateRange);
+    const cutoffStr = `${cutoff.getFullYear()}-${p2(cutoff.getMonth()+1)}-${p2(cutoff.getDate())}`;
+    filtered = filtered.filter(r => !r.receivedAt || r.receivedAt >= cutoffStr);
+  }
+
+  const el = document.getElementById('record-count');
+  if (el) el.textContent = `共 ${filtered.length} 筆`;
+
+  const container = document.getElementById('records-container');
+  if (!filtered.length) {
+    container.innerHTML = `
+      <div class="text-center py-16 text-slate-400">
+        <svg class="w-12 h-12 mx-auto mb-3 text-slate-300" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.5" d="M20 7l-8-4-8 4m16 0l-8 4m8-4v10l-8 4m0-10L4 7m8 4v10M4 7v10l8 4"/></svg>
+        <p class="text-sm font-medium">尚無收貨記錄</p>
+        <p class="text-xs mt-1 text-slate-300">點右下角 + 掃碼新增</p>
+      </div>`;
+    return;
+  }
+
+  if (sortMode === 'date') {
+    // 第一層：按日期分組（最新在前）
+    filtered.sort((a, b) => (b.receivedAt || '') > (a.receivedAt || '') ? 1 : -1);
+    const byDate = {};
+    filtered.forEach(r => {
+      const key = r.receivedAt || '（無日期）';
+      (byDate[key] = byDate[key] || []).push(r);
+    });
+    const dateKeys = Object.keys(byDate).sort().reverse();
+    const _td = new Date();
+    const todayKey = `${_td.getFullYear()}-${p2(_td.getMonth()+1)}-${p2(_td.getDate())}`;
+    const days = ['日','一','二','三','四','五','六'];
+
+    container.innerHTML = dateKeys.map(dateKey => {
+      const recs = byDate[dateKey];
+      let dateLabel = dateKey;
+      if (/^\d{4}-\d{2}-\d{2}$/.test(dateKey)) {
+        const d = new Date(dateKey + 'T00:00:00');
+        dateLabel = `${dateKey.replace(/-/g,'/')} (${days[d.getDay()]})`;
+      }
+      const isToday = dateKey === todayKey;
+
+      // 第二層：按 importBatchId 分組（舊資料無此欄位則 fallback to receivedAt+receivedBy）
+      const byBatch = {};
+      recs.forEach(r => {
+        const batchKey = r.importBatchId || `${r.receivedAt}||${r.receivedBy || r.operator || '未知'}`;
+        (byBatch[batchKey] = byBatch[batchKey] || []).push(r);
+      });
+
+      const batchCards = Object.entries(byBatch).map(([batchKey, bRecs], bi) => {
+        const isCancelBatch = bRecs.every(r => r.isCancelRecord);
+        const receiver = bRecs[0].receivedBy || bRecs[0].operator || '未知';
+        const batchId = `batch-${dateKey}-${bi}`;
+        const defaultOpen = isToday;
+        const timeStr = bRecs[0].importBatchId
+          ? new Date(parseInt(bRecs[0].importBatchId.replace('BATCH-', ''))).toLocaleTimeString('zh-TW', { hour: '2-digit', minute: '2-digit', hour12: false })
+          : (isCancelBatch && bRecs[0].cancelledAt ? bRecs[0].cancelledAt.slice(11,16) : '');
+        const headerIcon = isCancelBatch ? '🚫' : '📦';
+        const headerAction = isCancelBatch ? '取消待收' : '收貨';
+        const headerBg = isCancelBatch ? 'bg-red-50 hover:bg-red-100' : 'bg-slate-50 hover:bg-slate-100';
+        const headerTextColor = isCancelBatch ? 'color:#9F1239' : '';
+        const headerBorder = isCancelBatch ? 'border-red-100' : 'border-slate-100';
+        const headerTitle = timeStr
+          ? `${headerIcon} ${timeStr} · ${escHtml(receiver)} ${headerAction} · 共 ${bRecs.length} 品項`
+          : `${headerIcon} ${escHtml(receiver)} ${headerAction} · 共 ${bRecs.length} 品項`;
+        return `
+        <div class="mb-2 border ${headerBorder} rounded-xl overflow-hidden">
+          <button onclick="toggleBatchCard('${batchId}')" class="w-full flex items-center justify-between px-4 py-2.5 ${headerBg} transition-colors text-left">
+            <span class="text-sm font-medium" style="${headerTextColor}">${headerTitle}</span>
+            <svg id="${batchId}-icon" class="w-4 h-4 text-slate-400 transition-transform ${defaultOpen ? 'rotate-180' : ''}" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+              <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 9l-7 7-7-7"/>
+            </svg>
+          </button>
+          <div id="${batchId}" class="${defaultOpen ? '' : 'hidden'}">
+            ${bRecs.map(r => recordRowHtml(r)).join('')}
+          </div>
+        </div>`;
+      });
+
+      return `
+      <div class="vendor-group mb-3">
+        <div class="vendor-group-header">
+          <div class="flex items-center gap-2">
+            <span class="heading font-semibold text-slate-700 text-sm">${dateLabel}</span>
+            <span class="text-xs bg-primary-xlight text-primary-dark font-medium px-2 py-0.5 rounded-full">${recs.length} 筆</span>
+          </div>
+        </div>
+        ${batchCards.join('')}
+      </div>`;
+    }).join('');
+  } else {
+    // Group by vendor
+    filtered.sort((a, b) => (b.receivedAt || '') > (a.receivedAt || '') ? 1 : -1);
+    const byVendor = {};
+    filtered.forEach(r => (byVendor[r.vendor] = byVendor[r.vendor] || []).push(r));
+    const vendorOrder = [...VENDORS.filter(v => byVendor[v]),
+      ...Object.keys(byVendor).filter(v => !VENDORS.includes(v))];
+    container.innerHTML = vendorOrder.map(vendor => {
+      const recs = byVendor[vendor];
+      return `
+      <div class="vendor-group mb-3">
+        <div class="vendor-group-header">
+          <div class="flex items-center gap-2">
+            <span class="heading font-semibold text-slate-700 text-sm">${vendor}</span>
+            <span class="text-xs bg-primary-xlight text-primary-dark font-medium px-2 py-0.5 rounded-full">${recs.length} 筆</span>
+          </div>
+          <span class="text-xs text-slate-400">最近：${fmt(recs[0].receivedAt)}</span>
+        </div>
+        ${recs.map(r => recordRowHtml(r)).join('')}
+      </div>`;
+    }).join('');
+  }
+}
+
+function toggleBatchCard(id) {
+  const el = document.getElementById(id);
+  const icon = document.getElementById(id + '-icon');
+  if (!el) return;
+  const isOpen = !el.classList.contains('hidden');
+  el.classList.toggle('hidden', isOpen);
+  if (icon) icon.classList.toggle('rotate-180', !isOpen);
+}
+
+function recordRowHtml(r) {
+  if (r.isCancelRecord) {
+    const fmtDt = s => s ? s.replace('T',' ').slice(0,16) : '—';
+    return `
+  <div class="record-row" style="background:#FFF5F5">
+    <div class="flex items-start justify-between gap-2">
+      <div class="flex-1 min-w-0">
+        <div class="flex items-center gap-1.5 flex-wrap">
+          <span class="font-medium text-slate-800 text-sm record-name">${escHtml(r.productName)}</span>
+          <span class="text-xs bg-red-100 text-red-600 border border-red-200 px-1.5 py-0.5 rounded font-medium">取消待收</span>
+        </div>
+        <div class="mt-1 flex flex-wrap gap-x-3 gap-y-0.5 text-xs text-slate-500 tabular record-meta">
+          <span>取消 <b class="text-red-600">${r.cancelledQty}</b> ${r.unit}</span>
+          <span>原訂 ${r.orderQty}・已收 ${r.receivedQty}</span>
+          <span>${escHtml(r.cancelledBy)} · ${fmtDt(r.cancelledAt)}</span>
+        </div>
+        ${r.cancelReason ? `<p class="mt-1 text-xs text-slate-400">原因：${escHtml(r.cancelReason)}</p>` : ''}
+      </div>
+      <button onclick="undoCancelItem('${r.parentId}','${r.orderId}')"
+        style="flex-shrink:0;padding:4px 10px;background:white;color:#9F1239;border:1px solid #FECDD3;border-radius:8px;font-size:11px;font-weight:600;cursor:pointer;white-space:nowrap">
+        ↩ 撤銷
+      </button>
+    </div>
+  </div>`;
+  }
+  const product = PRODUCTS.find(p => p.id === r.productId);
+  const unit = product?.unit || '';
+  const isRejected = r.status === '拒收';
+  const isVoided = !!r.isVoided;
+  return `
+  <div class="record-row${isVoided ? ' record-voided' : ''}">
+    <div class="flex items-start justify-between gap-2">
+      <div class="flex-1 min-w-0">
+        <div class="flex items-center gap-1.5 flex-wrap">
+          <span class="font-medium text-slate-800 text-sm record-name">${escHtml(r.productName)}</span>
+          ${isVoided ? '<span class="text-xs bg-slate-100 text-slate-400 border border-slate-200 px-1.5 py-0.5 rounded font-medium">已作廢</span>' : ''}
+          ${isRejected ? '<span class="text-xs bg-red-100 text-red-600 border border-red-200 px-1.5 py-0.5 rounded font-medium">拒收</span>' : ''}
+          ${!r.orderId && !isRejected && !r.isGift && !isVoided ? `<button onclick="openLinkOrderSheet('${r.id}')" class="text-xs bg-orange-100 text-orange-700 border border-orange-200 px-1.5 py-0.5 rounded font-medium hover:bg-orange-200 transition-colors cursor-pointer">⚠ 未串接訂單</button>` : ''}
+          ${r.isGift && !isRejected && !isVoided ? `<button onclick="openLinkOrderSheet('${r.id}')" class="text-xs bg-slate-100 text-slate-500 border border-slate-200 px-1.5 py-0.5 rounded font-medium hover:bg-slate-200 transition-colors cursor-pointer">試用品</button>` : ''}
+        </div>
+        <div class="mt-1 flex flex-wrap gap-x-3 gap-y-0.5 text-xs text-slate-500 tabular record-meta">
+          <span>${isRejected ? '<span class="text-red-500">拒收 0</span>' : '收 <b class="text-slate-700">' + r.receivedQty + '</b> ' + unit}</span>
+          <span>批號：${r.lotNumber || '<span class="text-slate-300">—</span>'}</span>
+          <span>效期：${r.expiryDate ? fmt(r.expiryDate) : '<span class="text-slate-300">—</span>'}</span>
+          <span>${escHtml(r.receivedBy || r.operator || '—')} · ${fmt(r.receivedAt)}</span>
+        </div>
+        ${r.note ? `<p class="mt-1 text-xs text-slate-400">${escHtml(r.note)}</p>` : ''}
+        ${isVoided && r.voidReason ? `<p class="mt-1 text-xs text-slate-400">作廢：${escHtml(r.voidedBy || '')} — ${escHtml(r.voidReason)}</p>` : ''}
+      </div>
+      ${!isVoided ? `
+      <div class="flex gap-0.5">
+        <button onclick="openEditSheet('${r.id}')" class="flex-shrink-0 w-7 h-7 rounded-lg flex items-center justify-center text-slate-300 hover:text-primary hover:bg-primary-xlight transition-colors">
+          <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M11 5H6a2 2 0 00-2 2v11a2 2 0 002 2h11a2 2 0 002-2v-5m-1.414-9.414a2 2 0 112.828 2.828L11.828 15H9v-2.828l8.586-8.586z"/></svg>
+        </button>
+        <button onclick="openVoidSheet('${r.id}')" class="flex-shrink-0 w-7 h-7 rounded-lg flex items-center justify-center text-slate-300 hover:text-red-400 hover:bg-red-50 transition-colors">
+          <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M18.364 18.364A9 9 0 005.636 5.636m12.728 12.728A9 9 0 015.636 5.636m12.728 12.728L5.636 5.636"/></svg>
+        </button>
+      </div>` : ''}
+    </div>
+  </div>`;
+}
+
+// ─── VOID SHEET ───────────────────────────────────────────
+let _voidingRecordId = null;
+
+function openVoidSheet(recordId) {
+  _voidingRecordId = recordId;
+  const record = records.find(r => r.id === recordId);
+  if (!record) return;
+  document.getElementById('void-product-name').textContent =
+    record.productName + '　收 ' + record.receivedQty + ' ' + (record.unit || '');
+  document.getElementById('void-order-warning').classList.toggle('hidden', !record.orderId);
+  document.getElementById('void-by').value = '';
+  document.getElementById('void-reason').value = '';
+  document.getElementById('void-overlay').classList.add('open');
+  document.getElementById('void-modal').classList.add('open');
+}
+
+function closeVoidSheet() {
+  document.getElementById('void-overlay').classList.remove('open');
+  document.getElementById('void-modal').classList.remove('open');
+  _voidingRecordId = null;
+}
+
+async function confirmVoid() {
+  const voidBy = document.getElementById('void-by').value.trim();
+  const voidReason = document.getElementById('void-reason').value.trim();
+  if (!voidBy) { showToast('請填寫作廢者姓名'); return; }
+  if (!voidReason) { showToast('請填寫作廢原因'); return; }
+  const record = records.find(r => r.id === _voidingRecordId);
+  if (!record) return;
+
+  const btn = document.querySelector('[onclick="confirmVoid()"]');
+  if (btn) { btn.disabled = true; btn.textContent = '作廢中…'; }
+  try {
+    if (record.orderId) await rollbackOrderQty(record.orderId, record.receivedQty);
+    record.isVoided = true;
+    record.voidedBy = voidBy;
+    record.voidedAt = new Date().toISOString();
+    record.voidReason = voidReason;
+    // voidJinhuoRecord 內建寫入 kucun_changelog，不需另呼叫 appendKucunLog
+    await window._fb.voidJinhuoRecord(record.id, voidBy, voidReason, {
+      productId: record.productId, productName: record.productName,
+      lotNumber: record.lotNumber || null,
+      qty: -(record.receivedQty || 0), qtyDelta: -(record.receivedQty || 0),
+      unit: record.unit || '瓶', vendor: record.vendor || '',
+    });
+    saveRecords();
+  } finally {
+    if (btn) { btn.disabled = false; btn.textContent = '確認作廢'; }
+  }
+  renderRecords();
+  closeVoidSheet();
+  showToast('已作廢此筆紀錄');
+}
+
+async function rollbackOrderQty(orderId, qty) {
+  try {
+    let history = [];
+    try {
+      history = await window._fb.getOrders();
+      localStorage.setItem('order-history', JSON.stringify(history));
+    } catch(e) {
+      history = JSON.parse(localStorage.getItem('order-history') || '[]');
+    }
+    // LIFO：作廢時從最新的訂單（陣列前端）往後找，回滾第一筆有收貨的
+    let modifiedOrder = null;
+    for (let i = 0; i < history.length; i++) {
+      const order = history[i];
+      if (!['pending', 'partial', 'closed'].includes(order.status)) continue;
+      const item = order.orders.find(o => o.orderId === orderId);
+      if (!item || !(item.receivedQty > 0)) continue;
+      item.receivedQty = Math.max(0, item.receivedQty - qty);
+      const allDone = order.orders.every(o => (o.receivedQty || 0) >= o.orderQty);
+      const anyDone = order.orders.some(o => (o.receivedQty || 0) > 0);
+      order.status = allDone ? 'closed' : (anyDone ? 'partial' : 'pending');
+      modifiedOrder = order;
+      break;
+    }
+    localStorage.setItem('order-history', JSON.stringify(history));
+    if (modifiedOrder) await window._fb.saveOrder(modifiedOrder);
+  } catch(e) { console.error('rollbackOrderQty', e); }
+}
+
+// ─── EDIT SHEET ───────────────────────────────────────────
+let _editingRecordId = null;
+
+function openEditSheet(recordId) {
+  _editingRecordId = recordId;
+  const record = records.find(r => r.id === recordId);
+  if (!record) return;
+  document.getElementById('edit-product-name').textContent =
+    record.productName + '　收 ' + record.receivedQty + '（數量鎖定）';
+  document.getElementById('edit-lot').value = record.lotNumber || '';
+  const expVal = record.expiryDate
+    ? (record.expiryDate.length === 7 ? record.expiryDate + '-01' : record.expiryDate)
+    : '';
+  document.getElementById('edit-expiry').value = expVal;
+  document.getElementById('edit-note').value = record.note || '';
+  document.getElementById('edit-by').value = '';
+  document.getElementById('edit-old-expiry-warning').classList.add('hidden');
+  document.getElementById('edit-old-expiry-reason').value = '';
+  document.getElementById('edit-expiry').onchange = function() {
+    const newExp = this.value;
+    const maxExp = getMaxExpiry(record.productId);
+    document.getElementById('edit-old-expiry-warning').classList.toggle('hidden', !(newExp && maxExp && newExp < maxExp));
+  };
+  const history = record.history || [];
+  const histSection = document.getElementById('edit-history-section');
+  const histList = document.getElementById('edit-history-list');
+  if (history.length > 0) {
+    histSection.classList.remove('hidden');
+    histList.classList.add('hidden');
+    histList.innerHTML = history.slice().reverse().map(h => `
+      <div class="bg-slate-50 rounded-lg px-3 py-2 text-xs text-slate-600">
+        <div class="font-medium text-slate-700">${escHtml(h.changedBy)}　<span class="font-normal text-slate-400">${h.changedAt.slice(0,10)}</span></div>
+        ${h.changes.map(c => `<div>${fieldLabel(c.field)}：${escHtml(c.from||'（空）')} → ${escHtml(c.to||'（空）')}</div>`).join('')}
+        ${h.reason ? `<div class="text-orange-600">說明：${escHtml(h.reason)}</div>` : ''}
+      </div>`).join('');
+  } else {
+    histSection.classList.add('hidden');
+  }
+  document.getElementById('edit-overlay').classList.add('open');
+  document.getElementById('edit-modal').classList.add('open');
+}
+
+function toggleEditHistory() {
+  document.getElementById('edit-history-list').classList.toggle('hidden');
+}
+
+function fieldLabel(field) {
+  return { lotNumber: '批號', expiryDate: '效期', note: '備註' }[field] || field;
+}
+
+function closeEditSheet() {
+  document.getElementById('edit-overlay').classList.remove('open');
+  document.getElementById('edit-modal').classList.remove('open');
+  _editingRecordId = null;
+}
+
+async function confirmEdit() {
+  const editBy = document.getElementById('edit-by').value.trim();
+  if (!editBy) { showToast('請填寫修改者姓名'); return; }
+  const record = records.find(r => r.id === _editingRecordId);
+  if (!record) return;
+  const newLot = document.getElementById('edit-lot').value.trim();
+  const newExpiry = document.getElementById('edit-expiry').value;
+  const newNote = document.getElementById('edit-note').value.trim();
+  const maxExp = getMaxExpiry(record.productId);
+  const isOldExpiry = newExpiry && maxExp && newExpiry < maxExp;
+  const oldExpiryReason = document.getElementById('edit-old-expiry-reason').value.trim();
+  if (isOldExpiry && !oldExpiryReason) { showToast('請填寫效期早於現有庫存的說明原因'); return; }
+  const changes = [];
+  if (newLot !== (record.lotNumber || '')) changes.push({ field:'lotNumber', from: record.lotNumber||'', to: newLot });
+  if (newExpiry !== (record.expiryDate || '')) changes.push({ field:'expiryDate', from: record.expiryDate||'', to: newExpiry });
+  if (newNote !== (record.note || '')) changes.push({ field:'note', from: record.note||'', to: newNote });
+  if (changes.length === 0) { showToast('沒有任何變動'); closeEditSheet(); return; }
+  if (!record.history) record.history = [];
+  record.history.push({ changedAt: new Date().toISOString(), changedBy: editBy, changes, reason: oldExpiryReason || null });
+  record.lotNumber = newLot || null;
+  record.expiryDate = newExpiry || null;
+  record.note = newNote || null;
+
+  const btn = document.querySelector('[onclick="confirmEdit()"]');
+  if (btn) { btn.disabled = true; btn.textContent = '儲存中…'; }
+  try {
+    await window._fb.saveJinhuoRecord(record);
+    await window._fb.fsLog({
+      id: `${Date.now()}-${Math.random().toString(36).slice(2,6)}`,
+      ts: new Date().toISOString(),
+      source: 'jinhuo', action: 'edit',
+      productId: record.productId, productName: record.productName,
+      lotNumber: record.lotNumber || null,
+      qty: 0, qtyDelta: 0,
+      unit: record.unit || '瓶', vendor: record.vendor || '',
+      operator: editBy,
+      note: `修改：${changes.map(c=>`${c.field}: ${c.from}→${c.to}`).join('；')}（${editBy}）`,
+    });
+  } finally {
+    if (btn) { btn.disabled = false; btn.textContent = '儲存'; }
+  }
+  renderRecords();
+  closeEditSheet();
+  showToast('✓ 已儲存修改');
+}
+
+// ───────────────────────────────────────
+// SCANNER — Step 1
+// ───────────────────────────────────────
+
+// 枚舉後置鏡頭，若有多顆才顯示切換按鈕
+async function _enumerateAndShowCameraSwitch() {
+  try {
+    const all = await navigator.mediaDevices.enumerateDevices();
+    const videos = all.filter(d => d.kind === 'videoinput');
+    // 排除前置（label 含 front / 前）
+    const back = videos.filter(d => {
+      const l = d.label.toLowerCase();
+      return !l.includes('front') && !l.includes('前') && !l.includes('user');
+    });
+    _cameraDevices = back.length > 1 ? back : videos;
+    if (_cameraDevices.length <= 1) return; // 只有一顆不需要按鈕
+    // 找出目前啟用中的鏡頭（透過 html5QrCode 的 active track）
+    try {
+      const track = html5QrCode?.getState && html5QrCode.getRunningTrackCameraCapabilities?.()?.facingModeCapability;
+      // 無論如何，預設 idx 0 為「主鏡頭」
+    } catch {}
+    _cameraIdx = 0;
+    _updateCameraLabel();
+    document.getElementById('camera-switch-wrap').classList.remove('hidden');
+  } catch (e) {
+    console.warn('[CameraSwitch] 枚舉鏡頭失敗', e);
+  }
+}
+
+function _updateCameraLabel() {
+  const dev = _cameraDevices[_cameraIdx];
+  if (!dev) return;
+  const label = dev.label || `鏡頭 ${_cameraIdx + 1}`;
+  // 縮短常見的冗長名稱
+  const short = label.replace(/camera2?\s*/i, '').replace(/\s*\d+,\s*facing\s*(back|front)/i, '').trim() || label;
+  document.getElementById('camera-label').textContent = `${_cameraIdx + 1}/${_cameraDevices.length} ${short}`;
+}
+
+async function switchCamera() {
+  if (_cameraDevices.length < 2) return;
+  _cameraIdx = (_cameraIdx + 1) % _cameraDevices.length;
+  const device = _cameraDevices[_cameraIdx];
+  _updateCameraLabel();
+
+  // 停掉現有相機，用新 deviceId 重啟
+  if (html5QrCode) { try { await html5QrCode.stop(); } catch {} html5QrCode = null; }
+  document.getElementById('zoom-wrap').classList.add('hidden');
+  _applyZoomCSS(1);
+  const zoomSlider = document.getElementById('zoom-slider');
+  if (zoomSlider) { zoomSlider.value = 1; document.getElementById('zoom-val').textContent = '1×'; }
+
+  html5QrCode = new Html5Qrcode('html5qr-code-full-region', { useBarCodeDetectorIfSupported: true });
+  html5QrCode.start(
+    { deviceId: { exact: device.deviceId } },
+    {
+      fps: 15,
+      qrbox: function(w, h) { const e = Math.min(w, h); return { width: Math.floor(e * 0.75), height: Math.floor(e * 0.75) }; },
+    },
+    (text) => { html5QrCode.pause(true); onScanSuccess(text); },
+    () => {}
+  ).then(() => {
+    html5QrCode.applyVideoConstraints({ advanced: [{ focusMode: 'continuous' }] }).catch(() => {});
+    document.getElementById('zoom-wrap').classList.remove('hidden');
+  }).catch(err => {
+    document.getElementById('scan-status').innerHTML =
+      `<p class="text-red-400 text-sm">切換鏡頭失敗</p><p class="text-white/40 text-xs mt-1">${err}</p>`;
+  });
+}
+
+function startScan() {
+  scanResult = null;
+  editingTrayIdx = -1;
+  document.getElementById('scan-status').innerHTML = '<p class="text-white/60 text-sm">對準包裝上的 QR Code 或條碼</p>';
+  document.getElementById('scan-step1').style.display = 'flex';
+  document.getElementById('scan-step2').classList.remove('open');
+  document.getElementById('scan-modal').classList.add('open');
+
+  if (html5QrCode) { try { html5QrCode.stop().catch(()=>{}); } catch {} html5QrCode = null; }
+
+  // 重置 zoom 滑桿
+  const zoomSlider = document.getElementById('zoom-slider');
+  if (zoomSlider) zoomSlider.value = 1;
+  const zoomVal = document.getElementById('zoom-val');
+  if (zoomVal) zoomVal.textContent = '1×';
+  document.getElementById('zoom-wrap').classList.add('hidden');
+
+  html5QrCode = new Html5Qrcode('html5qr-code-full-region', { useBarCodeDetectorIfSupported: true });
+  html5QrCode.start(
+    { facingMode: 'environment' },
+    {
+      fps: 15,
+      qrbox: function(viewfinderWidth, viewfinderHeight) {
+        const minEdge = Math.min(viewfinderWidth, viewfinderHeight);
+        return { width: Math.floor(minEdge * 0.75), height: Math.floor(minEdge * 0.75) };
+      },
+      rememberLastUsedCamera: true
+    },
+    (text) => { html5QrCode.pause(true); onScanSuccess(text); },
+    () => {}
+  ).then(async () => {
+    html5QrCode.applyVideoConstraints({ advanced: [{ focusMode: 'continuous' }] }).catch(() => {});
+    document.getElementById('zoom-wrap').classList.remove('hidden');
+    await _enumerateAndShowCameraSwitch();
+  }).catch(err => {
+    document.getElementById('scan-status').innerHTML =
+      `<p class="text-red-400 text-sm">無法開啟相機，請確認已授權相機權限</p><p class="text-white/40 text-xs mt-1">${err}</p>`;
+    document.getElementById('scan-manual-btn').classList.remove('hidden');
+  });
+}
+
+function _applyZoomCSS(scale) {
+  // CSS 視覺縮放：幫助使用者在畫面上看清楚條碼位置（掃碼引擎仍讀原始解析度）
+  const video = document.querySelector('#html5qr-code-full-region video');
+  if (video) {
+    video.style.transform = scale > 1.05 ? `scale(${scale})` : '';
+    video.style.transformOrigin = 'center center';
+  }
+}
+
+function applyZoom(val) {
+  const scale = parseFloat(val);
+  const displayVal = scale.toFixed(1);
+  const zoomValEl = document.getElementById('zoom-val');
+  if (zoomValEl) zoomValEl.textContent = displayVal + '×';
+
+  if (!html5QrCode) { _applyZoomCSS(scale); return; }
+
+  // 先嘗試硬體 zoom（同時帶上 focusMode）
+  html5QrCode.applyVideoConstraints({ advanced: [{ focusMode: 'continuous', zoom: scale }] })
+    .catch(() => {
+      // 硬體 zoom 不支援 → CSS 視覺縮放作為 fallback，滑桿保持可見
+      _applyZoomCSS(scale);
+    });
+}
+
+async function correctImageOrientation(file) {
+  // 使用 createImageBitmap + imageOrientation:'from-image' 自動套用 EXIF 旋轉
+  // Chrome 95+ 支援；舊版本 fallback 回原檔（catch）
+  try {
+    const bitmap = await createImageBitmap(file, { imageOrientation: 'from-image' });
+    const canvas = document.createElement('canvas');
+    canvas.width = bitmap.width;
+    canvas.height = bitmap.height;
+    canvas.getContext('2d').drawImage(bitmap, 0, 0);
+    bitmap.close();
+    return await new Promise(res =>
+      canvas.toBlob(b => res(new File([b], 'corrected.jpg', { type: 'image/jpeg' })), 'image/jpeg', 0.92)
+    );
+  } catch {
+    return file;
+  }
+}
+
+function startPhotoScan() {
+  // 根本修正：先停掉直播相機，避免 Android 返回網頁後相機狀態混亂
+  if (html5QrCode) { try { html5QrCode.stop().catch(()=>{}); } catch {} html5QrCode = null; }
+  document.getElementById('zoom-wrap').classList.add('hidden');
+  _applyZoomCSS(1);
+  // 清空相機區域，顯示等待拍照狀態
+  document.getElementById('html5qr-code-full-region').innerHTML =
+    '<div style="height:240px;display:flex;align-items:center;justify-content:center;color:rgba(255,255,255,0.5);font-size:14px">📷 原生相機開啟中…</div>';
+  document.getElementById('photo-scan-input').click();
+}
+
+// 照片解碼：優先用原生 BarcodeDetector（DataMatrix 支援好），不支援再降回 Html5Qrcode
+async function decodeImageFile(file) {
+  if ('BarcodeDetector' in window) {
+    try {
+      const supported = await BarcodeDetector.getSupportedFormats();
+      const want = ['data_matrix','qr_code','pdf417','aztec','code_128','code_39','ean_13','ean_8','upc_a','upc_e','itf'];
+      const formats = want.filter(f => supported.includes(f));
+      const detector = new BarcodeDetector({ formats: formats.length ? formats : ['qr_code'] });
+      const bitmap = await createImageBitmap(file);
+      const results = await detector.detect(bitmap);
+      bitmap.close();
+      if (results.length > 0) {
+        console.log('[BarcodeDetector] 解碼成功:', results[0].format, results[0].rawValue);
+        return results[0].rawValue;
+      }
+      console.warn('[BarcodeDetector] 偵測到 0 個條碼，降回 Html5Qrcode');
+    } catch (e) {
+      console.warn('[BarcodeDetector] 失敗，降回 Html5Qrcode', e);
+    }
+  }
+  return await Html5Qrcode.scanFile(file, true);
+}
+
+async function onPhotoScanFile(input) {
+  const file = input.files?.[0];
+  if (!file) return;
+  input.value = ''; // 重置，確保同一張圖可以再次觸發
+
+  const qrRegion = document.getElementById('html5qr-code-full-region');
+  const statusEl = document.getElementById('scan-status');
+
+  // 立刻顯示 Loading 狀態，讓使用者知道系統在工作
+  statusEl.innerHTML = '<p style="color:#fff;font-size:14px;font-weight:600">⏳ 正在解析照片中的條碼…</p>';
+
+  // EXIF 旋轉修正：確保送給掃碼引擎的圖片方向正確（不需使用者手動打橫）
+  const correctedFile = await correctImageOrientation(file);
+  const previewUrl = URL.createObjectURL(correctedFile);
+
+  try {
+    const decoded = await decodeImageFile(correctedFile);
+    URL.revokeObjectURL(previewUrl);
+    onScanSuccess(decoded);
+  } catch (e) {
+    // 解碼失敗：顯示使用者拍的照片 + 錯誤說明 + 重試選項
+    qrRegion.innerHTML =
+      `<img src="${previewUrl}" style="width:100%;border-radius:14px;object-fit:contain;max-height:240px;display:block">`;
+    statusEl.innerHTML =
+      `<p style="color:#f87171;font-size:13px;font-weight:700;margin-bottom:8px">❌ 條碼解析失敗，請確認照片是否清晰</p>
+       <div style="display:flex;gap:8px;justify-content:center">
+         <button onclick="startPhotoScan()"
+           style="padding:8px 16px;background:rgba(255,255,255,0.15);border:1px solid rgba(255,255,255,0.3);border-radius:10px;color:#fff;font-size:13px">
+           🔄 重新拍照
+         </button>
+         <button onclick="openManualEntry()"
+           style="padding:8px 16px;background:rgba(255,255,255,0.15);border:1px solid rgba(255,255,255,0.3);border-radius:10px;color:#fff;font-size:13px">
+           ✍️ 手動輸入
+         </button>
+       </div>`;
+  }
+}
+
+function stopScan() {
+  isQuickReceiveMode = false;
+  document.getElementById('scan-step2').classList.remove('open');
+  document.getElementById('scan-step1').style.display = 'flex';
+  document.getElementById('scan-modal').classList.remove('open');
+  document.getElementById('zoom-wrap').classList.add('hidden');
+  document.getElementById('camera-switch-wrap').classList.add('hidden');
+  _cameraDevices = []; _cameraIdx = 0;
+  _applyZoomCSS(1);
+  try {
+    if (html5QrCode) { html5QrCode.stop().catch(()=>{}); html5QrCode = null; }
+  } catch { html5QrCode = null; }
+  scanResult = null;
+
+  // If editing, return to tray drawer after closing
+  if (editingTrayIdx >= 0) {
+    editingTrayIdx = -1;
+    setTimeout(openTrayDrawer, 200);
+  } else if (sessionTray.length > 0) {
+    setTimeout(openTrayDrawer, 200);
+  }
+}
+
+function onScanSuccess(text) {
+  const parsed = parseBarcode(text);
+  const matches = matchProductsByGtin(parsed.gtin);
+
+  // 多重比對 → 顯示分流選單，讓使用者選廠商
+  if (matches.length > 1) {
+    try { if (html5QrCode) html5QrCode.pause(true); } catch {}
+    showDisambiguation(matches, parsed, text);
+    return;
+  }
+
+  const matched = matches[0] || null;
+  scanResult = { raw: text, parsed, matchedProduct: matched };
+
+  // 防重複：此條碼已在暫存區 → 黃色提示 + 1.5s 後恢復掃描
+  if (matched && sessionTray.some(i => i.rawScanText === text)) {
+    showToast('⚠ 此條碼已在暫存區，請至抽屜修改數量', 'warn');
+    setTimeout(() => {
+      try { if (html5QrCode) html5QrCode.resume(); } catch {}
+      scanResult = null;
+    }, 1500);
+    return;
+  }
+
+  // 無論是否識別，都彈出 Step 2 讓使用者確認數量
+  renderScanConfirm(matched, parsed, text);
+}
+
+function showDisambiguation(matches, parsed, rawText) {
+  window._disambigRaw    = rawText;
+  window._disambigParsed = parsed;
+  const btnHtml = matches.map(p =>
+    `<button onclick="selectDisambiguated('${p.id}')"
+      style="flex:1;padding:10px 8px;background:rgba(255,255,255,0.15);border:1px solid rgba(255,255,255,0.3);border-radius:12px;color:white;font-size:13px;font-weight:500;cursor:pointer;line-height:1.4">
+      ${escHtml(p.name)}<br><span style="font-size:11px;opacity:0.6">${escHtml(p.vendor)}</span>
+    </button>`
+  ).join('');
+  document.getElementById('scan-status').innerHTML = `
+    <p style="color:rgba(255,255,255,0.85);font-size:13px;font-weight:500;margin-bottom:10px">此條碼對應多個廠商，請選擇：</p>
+    <div style="display:flex;gap:8px">${btnHtml}</div>
+    <button onclick="cancelDisambiguation()" style="margin-top:8px;background:none;border:none;color:rgba(255,255,255,0.45);font-size:12px;text-decoration:underline;cursor:pointer">取消，重新掃描</button>
+  `;
+}
+
+function selectDisambiguated(productId) {
+  const rawText = window._disambigRaw;
+  const parsed  = window._disambigParsed;
+  delete window._disambigRaw;
+  delete window._disambigParsed;
+  const product = PRODUCTS.find(p => p.id === productId);
+  document.getElementById('scan-status').innerHTML = '<p class="text-white/60 text-sm">對準包裝上的 QR Code 或條碼</p>';
+  scanResult = { raw: rawText, parsed, matchedProduct: product };
+  // 防重複（以 productId 比對）
+  if (sessionTray.some(i => i.productId === productId)) {
+    showToast('⚠ 此品項已在暫存區，請至抽屜修改數量', 'warn');
+    setTimeout(() => { try { if (html5QrCode) html5QrCode.resume(); } catch {} scanResult = null; }, 1500);
+    return;
+  }
+  renderScanConfirm(product, parsed, rawText);
+}
+
+function cancelDisambiguation() {
+  delete window._disambigRaw;
+  delete window._disambigParsed;
+  document.getElementById('scan-status').innerHTML = '<p class="text-white/60 text-sm">對準包裝上的 QR Code 或條碼</p>';
+  try { if (html5QrCode) html5QrCode.resume(); } catch {}
+  scanResult = null;
+}
+
+function retryScan() {
+  if (editingTrayIdx >= 0) {
+    // Cancel edit → back to tray drawer
+    stopScan();
+    return;
+  }
+  // Close step 2 → resume camera in step 1
+  document.getElementById('scan-step2').classList.remove('open');
+  setTimeout(() => {
+    document.getElementById('scan-step1').style.display = 'flex';
+    document.getElementById('scan-status').innerHTML = '<p class="text-white/60 text-sm">對準包裝上的 QR Code 或條碼</p>';
+    if (html5QrCode) { try { html5QrCode.resume(); } catch {} }
+    scanResult = null;
+  }, 310);
+}
+
+function openManualEntry() {
+  scanResult = null;
+  _fillStep2Empty();
+  showScanStep2();
+}
+
+// ───────────────────────────────────────
+// SCANNER — Step 2
+// ───────────────────────────────────────
+
+function buildScanProductSelect() {
+  const sel = document.getElementById('s2-product');
+  const byVendor = {};
+  PRODUCTS.forEach(p => { (byVendor[p.vendor] = byVendor[p.vendor] || []).push(p); });
+  VENDORS.forEach(v => {
+    if (!byVendor[v]) return;
+    const grp = document.createElement('optgroup');
+    grp.label = v;
+    byVendor[v].forEach(p => {
+      const opt = document.createElement('option');
+      opt.value = p.id; opt.textContent = p.name;
+      grp.appendChild(opt);
+    });
+    sel.appendChild(grp);
+  });
+}
+
+function showScanStep1() {
+  document.getElementById('scan-step1').style.display = 'flex';
+  document.getElementById('scan-step2').classList.remove('open');
+}
+
+function showScanStep2() {
+  document.getElementById('scan-step1').style.display = 'none';
+  setTimeout(() => document.getElementById('scan-step2').classList.add('open'), 30);
+}
+
+function renderScanConfirm(matchedProduct, parsed, rawText, specificParentId = null) {
+  document.getElementById('s2-raw').value = rawText || '';
+  document.getElementById('s2-raw-display').textContent = rawText ? JSON.stringify(rawText) : '';
+  document.getElementById('s2-parse-debug').textContent = `gtin:${parsed.gtin||'—'} lot:${parsed.lotNumber||'—'} exp:${parsed.expiryDate||'—'}`;
+  document.getElementById('s2-lot').value = parsed.lotNumber || '';
+  document.getElementById('s2-expiry').value = parsed.expiryDate || '';
+  document.getElementById('s2-quality-wrap').classList.add('hidden');
+  document.getElementById('s2-reject-wrap').classList.add('hidden');
+  document.getElementById('s2-quality-note').value = '';
+  document.getElementById('s2-reject-reason').value = '';
+  document.getElementById('s2-parent-id').value = '';
+  document.getElementById('s2-order-id').value = '';
+  document.getElementById('s2-ordered-qty').value = '';
+  document.getElementById('s2-ordered-at').value = '';
+  document.getElementById('s2-ordered-by').value = '';
+
+  if (matchedProduct) {
+    document.getElementById('s2-product-card').classList.remove('hidden');
+    document.getElementById('s2-product-select-wrap').classList.add('hidden');
+    document.getElementById('s2-product-card').innerHTML = `
+      <div class="bg-green-50 border border-green-200 rounded-xl px-4 py-3">
+        <div class="text-xs text-green-600 font-medium mb-0.5">✓ 品項識別成功</div>
+        <div class="font-semibold text-slate-800">${escHtml(matchedProduct.name)}</div>
+        <div class="text-xs text-slate-500 mt-0.5">廠商：${escHtml(matchedProduct.vendor)}</div>
+      </div>`;
+    document.getElementById('s2-unit').textContent = matchedProduct.unit;
+    renderOrderMatch(matchedProduct.id, specificParentId);
+    // Default qty = matched order's pendingQty or 1
+    const orders = loadPendingOrdersForProduct(matchedProduct.id);
+    const matchedOrder = specificParentId ? (orders.find(x => x.parentId === specificParentId) || orders[0]) : orders[0];
+    document.getElementById('s2-qty').value = matchedOrder ? matchedOrder.pendingQty : 1;
+  } else {
+    document.getElementById('s2-product-card').innerHTML = parsed.gtin
+      ? `<div class="bg-yellow-50 border border-yellow-200 rounded-xl px-4 py-3">
+           <div class="text-xs text-yellow-700 font-medium">⚠ 條碼未建檔，請手動選擇品項</div>
+           <div class="text-xs text-slate-400 mt-0.5">${escHtml(parsed.gtin)}</div>
+         </div>`
+      : '';
+    document.getElementById('s2-product-card').classList.toggle('hidden', !parsed.gtin);
+    document.getElementById('s2-product-select-wrap').classList.remove('hidden');
+    document.getElementById('s2-product').value = '';
+    document.getElementById('s2-order-area').innerHTML = '';
+    document.getElementById('s2-unit').textContent = '';
+    document.getElementById('s2-qty').value = 1;
+  }
+
+  showScanStep2();
+}
+
+function _fillStep2Empty() {
+  document.getElementById('s2-product-card').classList.add('hidden');
+  document.getElementById('s2-product-select-wrap').classList.remove('hidden');
+  document.getElementById('s2-product').value = '';
+  document.getElementById('s2-order-area').innerHTML = '';
+  document.getElementById('s2-lot').value = '';
+  document.getElementById('s2-expiry').value = '';
+  document.getElementById('s2-qty').value = 1;
+  document.getElementById('s2-unit').textContent = '';
+  document.getElementById('s2-quality-wrap').classList.add('hidden');
+  document.getElementById('s2-reject-wrap').classList.add('hidden');
+  document.getElementById('s2-quality-note').value = '';
+  document.getElementById('s2-reject-reason').value = '';
+  document.getElementById('s2-raw').value = '';
+  document.getElementById('s2-order-id').value = '';
+  document.getElementById('s2-ordered-qty').value = '';
+  document.getElementById('s2-ordered-at').value = '';
+  document.getElementById('s2-ordered-by').value = '';
+}
+
+function switchTab(name) {
+  document.getElementById('tab-pending').style.display = name === 'pending' ? 'block' : 'none';
+  document.getElementById('tab-history').style.display = name === 'history' ? 'block' : 'none';
+  document.getElementById('tab-btn-pending').classList.toggle('active', name === 'pending');
+  document.getElementById('tab-btn-history').classList.toggle('active', name === 'history');
+  if (name === 'history') renderRecords();
+}
+
+// ─── 待收任務（廠商分群 + 訂購日期排序）────────────────────────────────────────────
+async function renderExpectedDeliveries() {
+  const list = document.getElementById('pending-list');
+  if (!list) return;
+
+  let history = [];
+  try {
+    history = await window._fb.getOrders();
+    localStorage.setItem('order-history', JSON.stringify(history));
+  } catch(e) {
+    try { history = JSON.parse(localStorage.getItem('order-history') || '[]'); } catch(e2) {}
+  }
+  const badge = document.getElementById('fetch-time-badge');
+  if (badge) {
+    const now = new Date();
+    const t = `${String(now.getHours()).padStart(2,'0')}:${String(now.getMinutes()).padStart(2,'0')}`;
+    badge.innerHTML = `<span class="w-1.5 h-1.5 rounded-full bg-green-500 inline-block flex-shrink-0"></span>資料更新 ${t}`;
+    badge.classList.remove('hidden');
+  }
+
+  // 計算暫存區已暫存的數量（依父訂單 parentId 加總，避免跨訂單污染）
+  const trayQtyByOrder = {};
+  sessionTray.forEach(i => {
+    if (i.isRejected || !i.parentId) return;
+    trayQtyByOrder[i.parentId] = (trayQtyByOrder[i.parentId] || 0) + (i.qty || 0);
+  });
+
+  // 收集所有待收品項，帶上 orderedAt 供排序
+  const allItems = [];
+  history.forEach(order => {
+    if (!['pending','partial'].includes(order.status)) return;
+    const orderedAt = order.confirmedAt || order.date || '';
+    const dateStr = orderedAt
+      ? (() => { const d = new Date(orderedAt); return `${d.getMonth()+1}/${d.getDate()}`; })()
+      : '—';
+    (order.orders || []).forEach(item => {
+      const remaining = (item.orderQty || 0) - (item.receivedQty || 0) - (item.cancelledQty || 0) - (trayQtyByOrder[order.id] || 0);
+      if (remaining <= 0) return;
+      const prod = GUPAN_MAP[item.orderId];
+      allItems.push({
+        pId: prod?.id || null,
+        orderId: item.orderId || '',
+        parentId: order.id || '',
+        name: item.name,
+        unit: item.unit || '',
+        vendor: item.vendor || '未知廠商',
+        remaining,
+        isPartial: order.status === 'partial',
+        dateStr,
+        orderedAt,
+      });
+    });
+  });
+
+  if (allItems.length === 0) {
+    list.innerHTML = `<div class="pending-empty">
+      <div class="pending-empty-icon">✅</div>
+      <div class="pending-empty-text">目前沒有待到貨的品項</div>
+    </div>`;
+    return;
+  }
+
+  // 依廠商分群，區塊內按 orderedAt 從舊到新
+  const vendorMap = {};
+  allItems.forEach(it => {
+    if (!vendorMap[it.vendor]) vendorMap[it.vendor] = [];
+    vendorMap[it.vendor].push(it);
+  });
+  Object.values(vendorMap).forEach(arr =>
+    arr.sort((a, b) => (a.orderedAt || '').localeCompare(b.orderedAt || ''))
+  );
+  const sortedVendors = Object.keys(vendorMap).sort();
+
+  list.innerHTML = sortedVendors.map(vendor => {
+    const items = vendorMap[vendor];
+    const cards = items.map(it => {
+      const statusBadge = it.isPartial
+        ? `<span style="background:#FFF7ED;color:#C2410C;border:1px solid #FED7AA;padding:1px 7px;border-radius:5px;font-size:10px;font-weight:700">部分到貨</span>`
+        : `<span style="background:#EFF6FF;color:#1D4ED8;border:1px solid #BFDBFE;padding:1px 7px;border-radius:5px;font-size:10px;font-weight:700">待到貨</span>`;
+      const cancelBtn = it.parentId
+        ? `<button class="pending-card-btn" style="background:#FFF1F2;color:#E11D48" onclick="openCancelSheet('${it.parentId}','${it.orderId || ''}','${escHtml(it.name)}',${it.remaining})">🚫 取消待收</button>`
+        : '';
+      const receiveBtn = it.pId
+        ? `<button class="pending-card-btn" onclick="openQuickReceive('${it.pId}', '${it.parentId || ''}')">✍️ 手動入庫</button>`
+        : '';
+      const btn = `<div style="display:flex;gap:8px;margin-left:auto;flex-shrink:0">${cancelBtn}${receiveBtn}</div>`;
+      return `<div class="pending-card">
+        <div class="pending-card-meta">
+          <span>${it.dateStr} 訂購</span>${statusBadge}
+        </div>
+        <div class="pending-card-body">
+          <div>
+            <div class="pending-card-name">${escHtml(it.name)}</div>
+            <div class="pending-card-qty">待到貨 ${it.remaining} ${escHtml(it.unit)}</div>
+          </div>
+          ${btn}
+        </div>
+      </div>`;
+    }).join('');
+
+    return `<div class="vendor-group mb-3">
+      <div class="vendor-group-header">
+        <span class="font-semibold text-slate-700 text-sm">${escHtml(vendor)}</span>
+        <span class="text-xs text-slate-400">${items.length} 項待收</span>
+      </div>
+      <div class="p-3 flex flex-col gap-2">${cards}</div>
+    </div>`;
+  }).join('');
+}
+
+function openQuickReceive(productId, specificParentId = '') {
+  const product = PRODUCTS.find(p => p.id === productId);
+  if (!product) { showToast('找不到品項資料'); return; }
+  isQuickReceiveMode = true;
+  scanResult = {
+    raw: '',
+    parsed: { gtin: '', lotNumber: '', expiryDate: '' },
+    matchedProduct: product,
+  };
+  document.getElementById('scan-modal').classList.add('open');
+  document.getElementById('scan-step1').style.display = 'none';
+  renderScanConfirm(product, { gtin: '', lotNumber: '', expiryDate: '' }, '', specificParentId || null);
+}
+
+function renderOrderMatch(productId, specificParentId = null) {
+  const orders = loadPendingOrdersForProduct(productId);
+  const area = document.getElementById('s2-order-area');
+
+  if (orders.length === 0) {
+    area.innerHTML = `<div class="flex items-center gap-2 bg-orange-50 border border-orange-200 rounded-xl px-3 py-2 mb-1">
+      <span class="text-orange-500">⚠</span>
+      <span class="text-xs text-orange-700 font-medium">無對應訂單</span>
+    </div>`;
+    document.getElementById('s2-parent-id').value = '';
+    document.getElementById('s2-order-id').value = '';
+    return;
+  }
+
+  // 精確綁定：傳入 specificParentId 就找那一張訂單；掃碼路徑沒有 → FIFO（最舊優先）
+  const o = (specificParentId && orders.find(x => x.parentId === specificParentId)) || orders[0];
+  document.getElementById('s2-parent-id').value = o.parentId || '';
+  document.getElementById('s2-order-id').value = o.orderId;
+  document.getElementById('s2-ordered-qty').value = o.orderedQty;
+  document.getElementById('s2-ordered-at').value = o.orderedAt;
+  document.getElementById('s2-ordered-by').value = o.orderedBy;
+  document.getElementById('s2-qty').value = o.pendingQty;
+
+  area.innerHTML = `<div class="bg-blue-50 border border-blue-200 rounded-xl px-3 py-2.5 mb-1">
+    <div class="flex flex-wrap items-center justify-between gap-1">
+      <span class="text-xs font-semibold text-blue-700">對應訂單</span>
+      <span class="text-xs text-blue-600 tabular">訂購 ${o.orderedQty} ｜ 已收 ${o.receivedQty} ｜ <b>待到貨 ${o.pendingQty}</b></span>
+    </div>
+    ${o.orderedAt ? `<div class="text-xs text-slate-400 mt-0.5">${escHtml(o.orderedAt)}${o.orderedBy ? ' · ' + escHtml(o.orderedBy) : ''}</div>` : ''}
+  </div>`;
+}
+
+function onScanProductChange() {
+  const productId = document.getElementById('s2-product').value;
+  if (!productId) {
+    document.getElementById('s2-order-area').innerHTML = '';
+    document.getElementById('s2-unit').textContent = '';
+    return;
+  }
+  const product = PRODUCTS.find(p => p.id === productId);
+  document.getElementById('s2-unit').textContent = product?.unit || '';
+  renderOrderMatch(productId);
+  const orders = loadPendingOrdersForProduct(productId);
+  if (orders.length > 0) document.getElementById('s2-qty').value = orders[0].pendingQty;
+  else document.getElementById('s2-qty').value = 1;
+}
+
+function toggleQualityNote() {
+  const wrap = document.getElementById('s2-quality-wrap');
+  wrap.classList.toggle('hidden');
+  if (!wrap.classList.contains('hidden')) document.getElementById('s2-quality-note').focus();
+}
+
+function toggleReject() {
+  const wrap = document.getElementById('s2-reject-wrap');
+  wrap.classList.toggle('hidden');
+  if (!wrap.classList.contains('hidden')) document.getElementById('s2-reject-reason').focus();
+}
+
+// ───────────────────────────────────────
+// TRAY
+// ───────────────────────────────────────
+
+function addToTray() {
+  // Determine product
+  const productCardHidden = document.getElementById('s2-product-card').classList.contains('hidden');
+  const productSelectHidden = document.getElementById('s2-product-select-wrap').classList.contains('hidden');
+  let productId, productName, vendor, unit;
+
+  if (!productSelectHidden) {
+    // Manual select
+    productId = document.getElementById('s2-product').value;
+    if (!productId) { showToast('請選擇品項'); return; }
+    const p = PRODUCTS.find(x => x.id === productId);
+    productName = p?.name || productId;
+    vendor = p?.vendor || '';
+    unit = p?.unit || '';
+  } else {
+    // Matched from scan or edit
+    const p = scanResult?.matchedProduct || PRODUCTS.find(x => x.id === (sessionTray[editingTrayIdx]?.productId));
+    if (!p) { showToast('無法識別品項，請重新掃描'); return; }
+    productId = p.id; productName = p.name; vendor = p.vendor; unit = p.unit;
+  }
+
+  const isReject = !document.getElementById('s2-reject-wrap').classList.contains('hidden');
+  const rejectReason = document.getElementById('s2-reject-reason').value.trim();
+  if (isReject && !rejectReason) { showToast('請填入拒收原因'); return; }
+
+  const qtyRaw = parseInt(document.getElementById('s2-qty').value, 10);
+  if (!isReject && (isNaN(qtyRaw) || qtyRaw < 1)) { showToast('請填入有效數量（正整數）'); return; }
+
+  const orderedQtyRaw = parseInt(document.getElementById('s2-ordered-qty').value, 10);
+  const orderedQty = isNaN(orderedQtyRaw) || orderedQtyRaw <= 0 ? null : orderedQtyRaw;
+  const orderId = document.getElementById('s2-order-id').value || null;
+  const parentId = document.getElementById('s2-parent-id').value || null;
+
+  const item = {
+    productId, productName, vendor, unit,
+    qty: isReject ? 0 : qtyRaw,
+    lotNumber: document.getElementById('s2-lot').value.trim() || null,
+    expiryDate: document.getElementById('s2-expiry').value || null,
+    rawScanText: document.getElementById('s2-raw').value || null,
+    parentId,
+    orderId,
+    orderedQty,
+    orderedAt: document.getElementById('s2-ordered-at').value || null,
+    orderedBy: document.getElementById('s2-ordered-by').value || null,
+    overQtyReason: null,
+    anomalyNote: document.getElementById('s2-quality-note').value.trim() || null,
+    isRejected: isReject,
+    rejectReason: isReject ? rejectReason : null,
+  };
+
+  const isEditing = editingTrayIdx >= 0;
+  if (isEditing) {
+    sessionTray[editingTrayIdx] = item;
+    saveTray();
+    editingTrayIdx = -1;
+    renderTray();
+    showToast('已更新');
+    stopScan();
+    setTimeout(openTrayDrawer, 300);
+  } else {
+    sessionTray.push(item);
+    saveTray();
+    renderTray();
+    showToast(`✓ 已加入暫存（共 ${sessionTray.length} 筆）`);
+
+    renderExpectedDeliveries();
+    if (isQuickReceiveMode) {
+      // 手動入庫路徑：關閉 Modal + 延遲展開暫存抽屜
+      isQuickReceiveMode = false;
+      stopScan();
+      setTimeout(openTrayDrawer, 300);
+    } else {
+      // 相機路徑：關閉 Step 2 → 恢復相機，繼續掃下一箱
+      document.getElementById('scan-step2').classList.remove('open');
+      setTimeout(() => {
+        document.getElementById('scan-step1').style.display = 'flex';
+        document.getElementById('scan-status').innerHTML =
+          `<p class="text-white/60 text-sm">✓ 已加入 ${sessionTray.length} 筆，繼續掃下一箱</p>`;
+        if (html5QrCode) { try { html5QrCode.resume(); } catch {} }
+        scanResult = null;
+      }, 280);
+    }
+  }
+}
+
+function renderTray() {
+  const count = sessionTray.length;
+  const bar = document.getElementById('tray-bar');
+  if (count === 0) { bar.classList.remove('visible'); return; }
+
+  bar.classList.add('visible');
+  document.getElementById('tray-count').textContent = count;
+  document.getElementById('tray-count-bubble').textContent = count;
+  document.getElementById('tray-drawer-count').textContent = count;
+  document.getElementById('review-count').textContent = count;
+
+  document.getElementById('tray-list').innerHTML = sessionTray.map((item, idx) => {
+    let statusBadge;
+    if (item.isRejected) {
+      statusBadge = '<span class="text-xs bg-red-100 text-red-600 border border-red-200 px-1.5 py-0.5 rounded font-medium">拒收</span>';
+    } else if (!item.orderId) {
+      statusBadge = '<span class="text-xs bg-orange-100 text-orange-700 border border-orange-200 px-1.5 py-0.5 rounded font-medium">⚠ 未串接訂單</span>';
+    } else if (item.orderedQty && item.qty > item.orderedQty) {
+      statusBadge = `<span class="text-xs bg-red-100 text-red-600 border border-red-200 px-1.5 py-0.5 rounded font-medium">超量 +${item.qty - item.orderedQty}</span>`;
+    } else {
+      statusBadge = '';
+    }
+    return `
+    <div class="flex items-start justify-between gap-2 py-3 border-b border-slate-100 last:border-b-0">
+      <div class="flex-1 min-w-0">
+        <div class="flex items-center gap-1.5 flex-wrap">
+          <span class="font-medium text-slate-800 text-sm">${escHtml(item.productName)}</span>
+          ${statusBadge}
+        </div>
+        <div class="mt-1 text-xs text-slate-500 flex flex-wrap items-center gap-x-3 gap-y-1">
+          ${item.isRejected
+            ? '<span class="text-red-500">拒收</span>'
+            : `<span class="qty-stepper">
+                <button class="qty-btn" onclick="updateTrayQty(${idx},-1)" title="減少">−</button>
+                <span class="qty-num">${item.qty}</span>
+                <button class="qty-btn" onclick="updateTrayQty(${idx},1)" title="增加">+</button>
+                <span style="color:#94A3B8;font-size:11px">${escHtml(item.unit||'')}</span>
+               </span>`}
+          ${item.lotNumber ? `<span>批：${escHtml(item.lotNumber)}</span>` : ''}
+          ${item.expiryDate ? `<span>效：${fmt(item.expiryDate)}</span>` : ''}
+        </div>
+        ${item.anomalyNote ? `<p class="text-xs text-orange-600 mt-0.5">⚠ ${escHtml(item.anomalyNote)}</p>` : ''}
+        ${item.rejectReason ? `<p class="text-xs text-red-600 mt-0.5">拒收：${escHtml(item.rejectReason)}</p>` : ''}
+      </div>
+      <div class="flex gap-0.5 flex-shrink-0 mt-0.5">
+        <button onclick="editTrayItem(${idx})" class="w-7 h-7 rounded-lg flex items-center justify-center text-slate-300 hover:text-primary hover:bg-primary-xlight transition-colors">
+          <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M11 5H6a2 2 0 00-2 2v11a2 2 0 002 2h11a2 2 0 002-2v-5m-1.414-9.414a2 2 0 112.828 2.828L11.828 15H9v-2.828l8.586-8.586z"/></svg>
+        </button>
+        <button onclick="removeTrayItem(${idx})" class="w-7 h-7 rounded-lg flex items-center justify-center text-slate-300 hover:text-red-400 hover:bg-red-50 transition-colors">
+          <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"/></svg>
+        </button>
+      </div>
+    </div>`;
+  }).join('');
+}
+
+function updateTrayQty(idx, delta) {
+  const item = sessionTray[idx];
+  if (!item || item.isRejected) return;
+  const newQty = item.qty + delta;
+  if (newQty <= 0) {
+    if (confirm(`確定要刪除「${item.productName}」這筆暫存紀錄嗎？`)) {
+      sessionTray.splice(idx, 1);
+      saveTray();
+      renderTray();
+      renderExpectedDeliveries();
+      if (sessionTray.length === 0) closeTrayDrawer();
+    }
+    return;
+  }
+  item.qty = newQty;
+  saveTray();
+  renderTray();
+  renderExpectedDeliveries();
+}
+
+function removeTrayItem(idx) {
+  sessionTray.splice(idx, 1);
+  saveTray();
+  renderTray();
+  renderExpectedDeliveries();
+  if (sessionTray.length === 0) closeTrayDrawer();
+}
+
+function editTrayItem(idx) {
+  const item = sessionTray[idx];
+  editingTrayIdx = idx;
+  const matchedProduct = PRODUCTS.find(p => p.id === item.productId);
+  scanResult = { raw: item.rawScanText || '', parsed: { gtin: null, lotNumber: item.lotNumber, expiryDate: item.expiryDate }, matchedProduct };
+
+  closeTrayDrawer();
+
+  setTimeout(() => {
+    document.getElementById('scan-modal').classList.add('open');
+    document.getElementById('scan-step1').style.display = 'none';
+
+    // Fill step 2 with item data
+    document.getElementById('s2-raw').value = item.rawScanText || '';
+    document.getElementById('s2-lot').value = item.lotNumber || '';
+    document.getElementById('s2-expiry').value = item.expiryDate || '';
+    document.getElementById('s2-qty').value = item.qty || 1;
+    document.getElementById('s2-parent-id').value = item.parentId || '';
+    document.getElementById('s2-order-id').value = item.orderId || '';
+    document.getElementById('s2-ordered-qty').value = item.orderedQty || '';
+    document.getElementById('s2-ordered-at').value = item.orderedAt || '';
+    document.getElementById('s2-ordered-by').value = item.orderedBy || '';
+
+    if (matchedProduct) {
+      document.getElementById('s2-product-card').classList.remove('hidden');
+      document.getElementById('s2-product-select-wrap').classList.add('hidden');
+      document.getElementById('s2-product-card').innerHTML = `
+        <div class="bg-green-50 border border-green-200 rounded-xl px-4 py-3">
+          <div class="text-xs text-green-600 font-medium mb-0.5">✓ 品項識別</div>
+          <div class="font-semibold text-slate-800">${escHtml(matchedProduct.name)}</div>
+          <div class="text-xs text-slate-500 mt-0.5">廠商：${escHtml(matchedProduct.vendor)}</div>
+        </div>`;
+      document.getElementById('s2-unit').textContent = matchedProduct.unit;
+      renderOrderMatch(matchedProduct.id);
+    } else {
+      document.getElementById('s2-product-card').classList.add('hidden');
+      document.getElementById('s2-product-select-wrap').classList.remove('hidden');
+      document.getElementById('s2-product').value = item.productId || '';
+      document.getElementById('s2-unit').textContent = item.unit || '';
+    }
+
+    if (item.anomalyNote) {
+      document.getElementById('s2-quality-wrap').classList.remove('hidden');
+      document.getElementById('s2-quality-note').value = item.anomalyNote;
+    } else {
+      document.getElementById('s2-quality-wrap').classList.add('hidden');
+      document.getElementById('s2-quality-note').value = '';
+    }
+    if (item.isRejected) {
+      document.getElementById('s2-reject-wrap').classList.remove('hidden');
+      document.getElementById('s2-reject-reason').value = item.rejectReason || '';
+    } else {
+      document.getElementById('s2-reject-wrap').classList.add('hidden');
+      document.getElementById('s2-reject-reason').value = '';
+    }
+
+    document.getElementById('scan-step2').classList.add('open');
+  }, 250);
+}
+
+function openTrayDrawer() {
+  document.getElementById('tray-overlay').classList.add('open');
+  document.getElementById('tray-drawer').classList.add('open');
+}
+
+function closeTrayDrawer() {
+  document.getElementById('tray-overlay').classList.remove('open');
+  document.getElementById('tray-drawer').classList.remove('open');
+}
+
+// ───────────────────────────────────────
+// REVIEW & BATCH SAVE
+// ───────────────────────────────────────
+
+function _renderReviewContent(savedBy, savedAt) {
+  const today = new Date().toISOString().slice(0, 10);
+  const noOrderItems = sessionTray.filter(i => !i.isRejected && !i.orderId);
+  const expiryIssues = sessionTray.filter(i => !i.isRejected && i.expiryDate && i.expiryDate < today);
+  const expiryOld = sessionTray.filter(i => !i.isRejected && i.expiryDate && getMaxExpiry(i.productId) && i.expiryDate < getMaxExpiry(i.productId));
+
+  let warnings = '';
+  if (expiryIssues.length > 0) {
+    warnings += `<div class="bg-red-50 border border-red-200 rounded-xl px-4 py-3 mb-3">
+      <p class="text-sm font-semibold text-red-700 mb-0.5">⚠ 效期已過期（${expiryIssues.length} 筆）— 需填寫收貨原因</p>
+      <p class="text-xs text-red-600">${expiryIssues.map(i => escHtml(i.productName) + '（' + fmt(i.expiryDate) + '）').join('、')}</p>
+    </div>`;
+  }
+  if (expiryOld.length > 0) {
+    warnings += `<div class="bg-orange-50 border border-orange-200 rounded-xl px-4 py-3 mb-3">
+      <p class="text-sm font-semibold text-orange-700 mb-0.5">⚠ 效期早於現有庫存（${expiryOld.length} 筆）— 需填寫說明原因</p>
+      <p class="text-xs text-orange-600">${expiryOld.map(i => escHtml(i.productName)).join('、')}</p>
+    </div>`;
+  }
+  if (noOrderItems.length > 0) {
+    warnings += `<div class="bg-orange-50 border border-orange-200 rounded-xl px-4 py-3 mb-3">
+      <p class="text-sm font-semibold text-orange-700 mb-0.5">⚠ 未串接訂單（${noOrderItems.length} 筆）</p>
+      <p class="text-xs text-orange-600 mb-2">${noOrderItems.map(i => escHtml(i.productName)).join('、')}</p>
+      <p class="text-xs text-orange-600 mb-2">可先完成入庫，再通知訂貨人確認處理方式（補登訂單 / 調整數量 / 試用品確認）</p>
+      <button onclick="copyUnlinkedNotice()" class="text-xs bg-white hover:bg-orange-100 text-orange-700 border border-orange-300 px-3 py-1.5 rounded-lg font-medium transition-colors">📋 複製通知給訂貨人</button>
+    </div>`;
+  }
+
+  const itemsHtml = sessionTray.map((item, idx) => {
+    let statusTag;
+    if (item.isRejected) statusTag = '<span class="text-xs bg-red-100 text-red-600 px-1.5 py-0.5 rounded font-medium">拒收</span>';
+    else if (item.orderedQty && item.qty > item.orderedQty) statusTag = `<span class="text-xs bg-red-100 text-red-600 px-1.5 py-0.5 rounded font-medium">超量 +${item.qty - item.orderedQty}</span>`;
+    else if (!item.orderId) statusTag = '<span class="text-xs bg-orange-100 text-orange-700 px-1.5 py-0.5 rounded font-medium">⚠ 未串接訂單</span>';
+    else statusTag = '';
+
+    const isExpired = !item.isRejected && item.expiryDate && item.expiryDate < today;
+    const isOldExpiry = !isExpired && !item.isRejected && item.expiryDate && getMaxExpiry(item.productId) && item.expiryDate < getMaxExpiry(item.productId);
+    const overQtyField = !item.isRejected && item.orderedQty && item.qty > item.orderedQty
+      ? `<div class="mt-2">
+           <label class="text-xs font-medium text-red-700 mb-1 block">超量原因 *（必填）</label>
+           <input type="text" class="review-over-reason w-full border border-red-300 rounded-lg px-3 py-1.5 text-sm focus:outline-none focus:ring-2 focus:ring-red-300" data-idx="${idx}" placeholder="請說明超量原因" value="${escHtml(item.overQtyReason || '')}">
+         </div>` : '';
+    const expiryConfirmField = isExpired
+      ? `<div class="mt-2">
+           <label class="text-xs font-medium text-red-700 mb-1 block">效期過期 — 仍收貨原因 *（必填）</label>
+           <input type="text" class="review-expiry-reason w-full border border-red-300 rounded-lg px-3 py-1.5 text-sm focus:outline-none focus:ring-2 focus:ring-red-300" data-idx="${idx}" placeholder="例如：廠商補換確認、備用庫存" value="${escHtml(item.expiryReason || '')}">
+         </div>` : '';
+    const oldExpiryField = isOldExpiry
+      ? `<div class="mt-2">
+           <label class="text-xs font-medium text-orange-700 mb-1 block">效期早於現有庫存 — 說明原因 *（必填）</label>
+           <input type="text" class="review-old-expiry-reason w-full border border-orange-300 rounded-lg px-3 py-1.5 text-sm focus:outline-none focus:ring-2 focus:ring-orange-300" data-idx="${idx}" placeholder="例如：FIFO 確認、舊批次補充" value="${escHtml(item.oldExpiryReason || '')}">
+         </div>` : '';
+
+    return `<div class="py-3 border-b border-slate-100 last:border-b-0">
+      <div class="flex items-start gap-2">
+        <div class="flex-1 min-w-0">
+          <div class="flex items-center gap-1.5 flex-wrap">
+            <span class="font-medium text-slate-800 text-sm">${escHtml(item.productName)}</span>
+            ${statusTag}
+          </div>
+          <div class="mt-0.5 text-xs text-slate-500 flex flex-wrap gap-x-3">
+            <span>${item.isRejected ? '<span class="text-red-500">拒收</span>' : item.qty + ' ' + (item.unit || '')}</span>
+            ${item.lotNumber ? `<span>批：${escHtml(item.lotNumber)}</span>` : ''}
+            ${item.expiryDate ? `<span class="${isExpired ? 'text-red-500 font-semibold' : ''}">效：${fmt(item.expiryDate)}</span>` : ''}
+            ${item.orderedQty ? `<span class="text-slate-400">訂：${item.orderedQty}</span>` : ''}
+          </div>
+          ${item.anomalyNote ? `<p class="text-xs text-orange-600 mt-0.5">⚠ ${escHtml(item.anomalyNote)}</p>` : ''}
+          ${item.rejectReason ? `<p class="text-xs text-red-600 mt-0.5">拒收：${escHtml(item.rejectReason)}</p>` : ''}
+          ${overQtyField}
+          ${expiryConfirmField}
+          ${oldExpiryField}
+        </div>
+        <div class="flex gap-0.5 flex-shrink-0 mt-0.5">
+          <button onclick="reviewEditItem(${idx})" class="w-7 h-7 rounded-lg flex items-center justify-center text-slate-300 hover:text-primary hover:bg-primary-xlight transition-colors" title="編輯">
+            <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M11 5H6a2 2 0 00-2 2v11a2 2 0 002 2h11a2 2 0 002-2v-5m-1.414-9.414a2 2 0 112.828 2.828L11.828 15H9v-2.828l8.586-8.586z"/></svg>
+          </button>
+          <button onclick="reviewRemoveItem(${idx})" class="w-7 h-7 rounded-lg flex items-center justify-center text-slate-300 hover:text-red-400 hover:bg-red-50 transition-colors" title="刪除">
+            <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"/></svg>
+          </button>
+        </div>
+      </div>
+    </div>`;
+  }).join('');
+
+  document.getElementById('review-content').innerHTML = `
+    ${warnings}
+    <div class="bg-white border border-slate-200 rounded-xl mb-4 px-4 overflow-hidden">${itemsHtml}</div>
+    <div class="space-y-3">
+      <div>
+        <label class="block text-sm font-semibold text-slate-700 mb-1.5">簽收人 *</label>
+        <select id="review-received-by" class="w-full border border-slate-200 rounded-xl px-4 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-primary bg-white">
+          <option value="">（選擇簽收人）</option>
+          ${EFFECTIVE_STAFF_LIST.map(n => `<option${n === savedBy ? ' selected' : ''}>${n}</option>`).join('')}
+        </select>
+      </div>
+      <div>
+        <label class="block text-sm font-semibold text-slate-700 mb-1.5">到貨日期 *</label>
+        <input type="date" id="review-received-at" class="w-full border border-slate-200 rounded-xl px-4 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-primary">
+      </div>
+    </div>`;
+
+  document.getElementById('review-count').textContent = sessionTray.length;
+
+  setTimeout(() => {
+    const dateEl = document.getElementById('review-received-at');
+    if (dateEl) {
+      dateEl.value = savedAt || (() => {
+        const now = new Date();
+        return `${now.getFullYear()}-${p2(now.getMonth()+1)}-${p2(now.getDate())}`;
+      })();
+    }
+  }, 50);
+}
+
+function openReview() {
+  if (sessionTray.length === 0) { showToast('暫存區是空的'); return; }
+  _renderReviewContent('', '');
+  closeTrayDrawer();
+  document.getElementById('review-overlay').classList.add('open');
+  document.getElementById('review-modal').classList.add('open');
+}
+
+function closeReview() {
+  document.getElementById('review-overlay').classList.remove('open');
+  document.getElementById('review-modal').classList.remove('open');
+}
+
+function closeReviewToTray() {
+  closeReview();
+  setTimeout(openTrayDrawer, 200);
+}
+
+function reviewRemoveItem(idx) {
+  const savedBy = document.getElementById('review-received-by')?.value || '';
+  const savedAt = document.getElementById('review-received-at')?.value || '';
+  sessionTray.splice(idx, 1);
+  saveTray();
+  renderTray();
+  if (sessionTray.length === 0) { closeReview(); return; }
+  _renderReviewContent(savedBy, savedAt);
+}
+
+function reviewEditItem(idx) {
+  closeReview();
+  setTimeout(() => editTrayItem(idx), 200);
+}
+
+async function batchSaveAll() {
+  if (window._batchSaving) return;
+  window._batchSaving = true;
+  try {
+    await batchSaveAllInner();
+  } finally {
+    window._batchSaving = false;
+  }
+}
+
+async function batchSaveAllInner() {
+  const receivedBy = document.getElementById('review-received-by')?.value.trim();
+  const receivedAt = document.getElementById('review-received-at')?.value;
+  if (!receivedBy) { showToast('請填入簽收人'); return; }
+  if (!receivedAt) { showToast('請選擇到貨日期'); return; }
+
+  // Collect overQty reasons
+  document.querySelectorAll('.review-over-reason').forEach(el => {
+    const idx = parseInt(el.dataset.idx, 10);
+    if (!isNaN(idx) && sessionTray[idx]) sessionTray[idx].overQtyReason = el.value.trim();
+  });
+
+  // Validate overQty reasons
+  const missingReason = sessionTray.find(i => !i.isRejected && i.orderedQty && i.qty > i.orderedQty && !i.overQtyReason);
+  if (missingReason) {
+    showToast(`請填寫「${missingReason.productName}」超量原因`);
+    return;
+  }
+
+  // Collect expiry reasons
+  document.querySelectorAll('.review-expiry-reason').forEach(el => {
+    const idx = parseInt(el.dataset.idx, 10);
+    if (!isNaN(idx) && sessionTray[idx]) sessionTray[idx].expiryReason = el.value.trim();
+  });
+
+  // Validate expiry reasons（本地時區，避免早上 8 點前 UTC 日期差一天）
+  const _d = new Date();
+  const currentDate = `${_d.getFullYear()}-${p2(_d.getMonth()+1)}-${p2(_d.getDate())}`;
+  const missingExpiryReason = sessionTray.find(i => !i.isRejected && i.expiryDate && i.expiryDate < currentDate && !i.expiryReason);
+  if (missingExpiryReason) {
+    showToast(`請填寫「${missingExpiryReason.productName}」效期過期的收貨原因`);
+    return;
+  }
+
+  // Collect old-expiry reasons
+  document.querySelectorAll('.review-old-expiry-reason').forEach(el => {
+    const idx = parseInt(el.dataset.idx, 10);
+    if (!isNaN(idx) && sessionTray[idx]) sessionTray[idx].oldExpiryReason = el.value.trim();
+  });
+
+  // Validate old-expiry reasons
+  const missingOldExpiryReason = sessionTray.find(i => {
+    if (i.isRejected || !i.expiryDate) return false;
+    const maxExp = getMaxExpiry(i.productId);
+    return maxExp && i.expiryDate < maxExp && i.expiryDate >= currentDate && !i.oldExpiryReason;
+  });
+  if (missingOldExpiryReason) {
+    showToast(`請填寫「${missingOldExpiryReason.productName}」效期早於現有庫存的說明原因`);
+    return;
+  }
+
+  const qcTriggeredNames = new Set();
+  const count = sessionTray.length;
+  const importBatchId = `BATCH-${Date.now()}`;  // 同一次整批收貨共用同一個批次 ID
+  const backupTray = [...sessionTray];  // 失敗時回滾用
+
+  for (const item of sessionTray) {
+    // 最終防護線：阻擋異常或空白資料寫入 Firebase
+    if (!item.productId) continue;
+    if (!item.isRejected && (isNaN(item.qty) || item.qty <= 0)) continue;
+
+    const noteParts = [
+      item.isRejected && item.rejectReason ? `拒收：${item.rejectReason}` : null,
+      item.overQtyReason ? `超量原因：${item.overQtyReason}` : null,
+      item.expiryReason ? `效期過期原因：${item.expiryReason}` : null,
+      item.oldExpiryReason ? `效期早於庫存原因：${item.oldExpiryReason}` : null,
+      item.anomalyNote ? `品質異常：${item.anomalyNote}` : null,
+    ].filter(Boolean);
+
+    const record = {
+      id: `jr-${Date.now()}-${Math.random().toString(36).slice(2,6)}`,
+      importBatchId,
+      productId: item.productId,
+      productName: item.productName,
+      vendor: item.vendor,
+      orderId: item.orderId || null,
+      orderedQty: item.orderedQty || null,
+      orderedAt: item.orderedAt || null,
+      orderedBy: item.orderedBy || null,
+      receivedQty: item.qty,
+      receivedAt,
+      receivedBy,
+      lotNumber: item.lotNumber || null,
+      expiryDate: item.expiryDate || null,
+      note: noteParts.length > 0 ? noteParts.join('；') : null,
+      rawScanText: item.rawScanText || null,
+      status: item.isRejected ? '拒收' : null,
+      isVoided: false,
+      qcStatus: REQUIRE_QC_ITEMS.includes(item.productId) ? 'pending' : null,
+      history: [],
+    };
+
+    records.unshift(record);
+    if (REQUIRE_QC_ITEMS.includes(item.productId)) qcTriggeredNames.add(PRODUCT_MAP[item.productId]?.name || item.productId);
+  }
+
+  saveRecords();
+
+  // 找出本次新增的 records（records 陣列前 count 筆）
+  const submitBtn = document.querySelector('[onclick="batchSaveAll()"]');
+  if (submitBtn) { submitBtn.disabled = true; submitBtn.textContent = '儲存中…'; }
+  localStorage.setItem('session-tray-submitting', 'true');
+  try {
+    const newRecords = records.slice(0, count);
+    await Promise.all(newRecords.map(r => window._fb.saveJinhuoRecord(r)));
+
+    const logTimestamp = new Date().toISOString(); // 同批收貨共用同一時間戳，確保 kucun 能正確群組
+    const logEntries = sessionTray.filter(i => !i.isRejected).map(i => {
+      const isPartial = i.orderedQty && i.qty < i.orderedQty;
+      const deliveryStatus = i.orderedQty
+        ? (isPartial ? `部分到貨（${i.qty}/${i.orderedQty}）` : '全數到貨')
+        : null;
+      return {
+        id: `${Date.now()}-${Math.random().toString(36).slice(2,6)}`,
+        ts: logTimestamp,
+        source: 'jinhuo', action: 'receive',
+        productId: i.productId, productName: i.productName,
+        lotNumber: i.lotNumber || null,
+        qty: i.qty, qtyDelta: i.qty,
+        unit: '瓶', vendor: i.vendor || '',
+        operator: receivedBy,
+        note: [deliveryStatus, `簽收：${receivedBy}（${receivedAt}）`].filter(Boolean).join('；'),
+      };
+    });
+    await Promise.all(logEntries.map(e => window._fb.fsLog(e)));
+
+    // 進貨紀錄與日誌都確定寫入成功後，才扣減訂單待收數量，避免寫入中途失敗、使用者重試時被重複扣兩次。
+    // 用獨立的 try/catch 包住：這一步失敗不代表進貨失敗（貨已經入庫成功），不應該觸發下面整批回滾，
+    // 否則已成功寫入的進貨紀錄會被錯誤刪除，使用者重試又會多建一筆重複紀錄。
+    try {
+      for (const item of sessionTray) {
+        if (item.orderId && !item.isRejected) await updateOrderStatus(item.orderId, item.qty, item.parentId || null);
+      }
+    } catch (orderErr) {
+      console.error('Order status sync error:', orderErr);
+      showToast('⚠ 進貨已成功入庫，但訂單待收數量同步失敗，請稍後至待收任務頁確認');
+    }
+  } catch(e) {
+    console.error('Firebase save error:', e);
+    // 寫入失敗：回滾暫存匣與本地假紀錄，避免資料遺失或畫面與雲端不一致
+    sessionTray = backupTray;
+    saveTray();
+    records.splice(0, count);
+    saveRecords();
+    if (submitBtn) { submitBtn.disabled = false; submitBtn.textContent = '確認入庫'; }
+    localStorage.removeItem('session-tray-submitting');
+    renderTray();
+    renderExpectedDeliveries();
+    showToast('⚠ 儲存失敗，暫存區已還原，請重新確認送出');
+    return;
+  }
+  if (submitBtn) { submitBtn.disabled = false; submitBtn.textContent = '確認入庫'; }
+  localStorage.removeItem('session-tray-submitting');
+  renderRecords();
+  sessionTray = [];
+  saveTray();
+  renderTray();
+  closeReview();
+  showToast(`✓ 已新增 ${count} 筆進貨記錄`);
+  renderExpectedDeliveries();
+
+  if (qcTriggeredNames.size) setTimeout(() => show102Alert([...qcTriggeredNames]), 500);
+}
+
+function show102Alert(names) {
+  const label = (names && names.length) ? names.join('、') : '品項';
+  document.getElementById('alert-102-title').textContent = `${label} 到貨提醒`;
+  document.getElementById('alert-102-text').innerHTML = `到貨後 3 天內（禮拜日順延）需新增 <strong>TE QC 盤 +1</strong>`;
+  document.getElementById('alert-102-overlay').classList.add('open');
+}
+
+function close102Alert() {
+  document.getElementById('alert-102-overlay').classList.remove('open');
+}
+
+// ───────────────────────────────────────
+// BARCODE / GS1 PARSER
+// ───────────────────────────────────────
+
+function matchProductsByGtin(gtin) {
+  if (!gtin) return [];
+  const norm = gtin.padStart(14, '0');
+  return PRODUCTS.filter(p => p.gtin && p.gtin.padStart(14, '0') === norm);
+}
+
+function parseBarcode(text) {
+  const r = { lotNumber: null, expiryDate: null, gtin: null };
+
+  // 剝除 GS1 符號識別碼前綴 (]C1, ]d2, ]Q3 等，DataMatrix / QR 掃碼常見)
+  text = text.replace(/^\][A-Za-z]\d/, '');
+  // 剝除開頭的 FNC1 分隔符（部分掃碼器在字串最前面加 \x1d）
+  text = text.replace(/^\x1d+/, '');
+
+  // GS1 with parentheses: (01)xxxx(10)LOT(17)YYMMDD
+  const reParen = /\((\d{2,4})\)([^(]*)/g;
+  let m; let foundGS1 = false;
+  while ((m = reParen.exec(text)) !== null) {
+    foundGS1 = true;
+    const ai = m[1], val = m[2].trim();
+    if (ai === '01') r.gtin = val;
+    if (ai === '10') r.lotNumber = val;
+    if (ai === '17') r.expiryDate = gs1Date(val);
+  }
+  if (r.lotNumber) r.lotNumber = r.lotNumber.replace(/[^\x20-\x7E]/g, '').trim() || null;
+  if (foundGS1) return r;
+
+  // GS1 raw (no parens): starts with 01 + 14 digits — parse AIs sequentially
+  if (/^01\d{14}/.test(text)) {
+    r.gtin = text.slice(2, 16);
+    let pos = 16;
+    // Fixed data lengths (digits only) for common date/measurement AIs
+    const FIXED = {'11':6,'12':6,'13':6,'14':6,'15':6,'16':6,'17':6,'18':6,'19':6,'20':2};
+    while (pos < text.length) {
+      if (text[pos] === '\x1d') { pos++; continue; }  // FNC1 separator
+      const ai = text.slice(pos, pos + 2);
+      if (FIXED[ai] !== undefined) {
+        const val = text.slice(pos + 2, pos + 2 + FIXED[ai]);
+        if (ai === '17' || ai === '15') r.expiryDate = gs1Date(val);
+        pos += 2 + FIXED[ai];
+      } else if (ai === '10') {
+        const fnc1 = text.indexOf('\x1d', pos + 2);
+        r.lotNumber = fnc1 === -1 ? text.slice(pos + 2) : text.slice(pos + 2, fnc1);
+        pos = fnc1 === -1 ? text.length : fnc1;
+      } else {
+        break;
+      }
+    }
+    if (r.lotNumber) r.lotNumber = r.lotNumber.replace(/[^\x20-\x7E]/g, '').trim() || null;
+    if (r.gtin || r.lotNumber || r.expiryDate) return r;
+  }
+
+  // 純 GTIN-13 / GTIN-14（1D EAN 條碼，只有品項識別，無批號效期）
+  if (/^\d{13,14}$/.test(text)) {
+    r.gtin = text.padStart(14, '0');
+    return r;
+  }
+
+  // Fallback: treat as lot number
+  r.lotNumber = text.trim();
+  return r;
+}
+
+function gs1Date(yymmdd) {
+  if (!yymmdd || yymmdd.length < 6) return null;
+  const yy = yymmdd.slice(0,2), mm = yymmdd.slice(2,4), dd = yymmdd.slice(4,6);
+  const year = parseInt(yy) < 50 ? '20'+yy : '19'+yy;
+  return `${year}-${mm}-${dd === '00' ? '01' : dd}`;
+}
+
+// ───────────────────────────────────────
+// NAV
+// ───────────────────────────────────────
+
+function openNav() {
+  document.getElementById('nav-overlay').classList.add('open');
+  document.getElementById('nav-drawer').classList.add('open');
+}
+function closeNav() {
+  document.getElementById('nav-overlay').classList.remove('open');
+  document.getElementById('nav-drawer').classList.remove('open');
+}
+
+// ───────────────────────────────────────
+// UNLINKED NOTICE
+// ───────────────────────────────────────
+
+function copyUnlinkedNotice() {
+  const items = sessionTray.filter(i => !i.isRejected && !i.orderId);
+  if (!items.length) return;
+  const dateEl = document.getElementById('review-received-at');
+  const dateStr = dateEl && dateEl.value
+    ? new Date(dateEl.value).toLocaleDateString('zh-TW', {year:'numeric', month:'2-digit', day:'2-digit'})
+    : new Date().toLocaleDateString('zh-TW', {year:'numeric', month:'2-digit', day:'2-digit'});
+  const lines = items.map(i => {
+    let s = `• ${i.productName}（${i.qty} ${i.unit || ''}）`;
+    if (i.lotNumber) s += ` 批號：${i.lotNumber}`;
+    return s;
+  });
+  const msg = `【進貨未串接通知】${dateStr}\n以下品項無對應訂單，請確認處理方式：\n\n${lines.join('\n')}\n\n請回覆：\n(A) 已有訂單 → 請補登串接\n(B) 廠商多送/超量 → 請調整訂單數量\n(C) 試用品 → 回覆確認即可`;
+  navigator.clipboard.writeText(msg).then(() => showToast('通知訊息已複製，可貼至 LINE'));
+}
+
+// ───────────────────────────────────────
+// LINK ORDER SHEET
+// ───────────────────────────────────────
+
+let _linkingRecordId = null;
+let _selectedOrderId = null;
+
+function openLinkOrderSheet(recordId) {
+  _linkingRecordId = recordId;
+  _selectedOrderId = null;
+  const record = records.find(r => r.id === recordId);
+  if (!record) return;
+  const pending = loadPendingOrdersForProduct(record.productId);
+  document.getElementById('link-order-product-name').textContent =
+    record.productName + '　收 ' + record.receivedQty + ' ' + (record.unit || '');
+  document.getElementById('link-order-list').innerHTML = pending.length > 0
+    ? pending.map(o => `
+        <label class="flex items-start gap-3 p-3 rounded-xl border border-slate-200 hover:border-primary hover:bg-primary-xlight cursor-pointer transition-colors">
+          <input type="radio" name="link-order-radio" value="${o.orderId}"
+            onchange="_selectedOrderId='${escHtml(o.orderId)}'"
+            class="mt-0.5 accent-primary flex-shrink-0">
+          <div class="text-sm">
+            <div class="font-medium text-slate-800">${escHtml(o.orderedAt)} 訂購</div>
+            <div class="text-slate-500 text-xs mt-0.5">
+              訂 ${o.orderedQty} · 已收 ${o.receivedQty} · <span class="text-primary font-medium">剩 ${o.pendingQty}</span>
+            </div>
+          </div>
+        </label>`).join('')
+    : '<p class="text-sm text-slate-400 text-center py-6">找不到待到貨訂單<br><span class="text-xs">可標記為試用品，或請訂貨人補建訂單後再串接</span></p>';
+  const isGift = !!record.isGift;
+  document.getElementById('link-mark-gift-btn').classList.toggle('hidden', isGift);
+  document.getElementById('link-cancel-gift-btn').classList.toggle('hidden', !isGift);
+  document.getElementById('link-order-overlay').classList.add('open');
+  document.getElementById('link-order-modal').classList.add('open');
+}
+
+function closeLinkOrderSheet() {
+  document.getElementById('link-order-overlay').classList.remove('open');
+  document.getElementById('link-order-modal').classList.remove('open');
+  _linkingRecordId = null;
+  _selectedOrderId = null;
+}
+
+function confirmLink() {
+  if (!_selectedOrderId) { showToast('請先選擇一筆訂單'); return; }
+  const record = records.find(r => r.id === _linkingRecordId);
+  if (!record) return;
+  const pending = loadPendingOrdersForProduct(record.productId);
+  const order = pending.find(o => o.orderId === _selectedOrderId);
+  if (!order) return;
+  record.orderId = order.orderId;
+  record.orderedQty = order.orderedQty;
+  record.orderedAt = order.orderedAt;
+  record.orderedBy = order.orderedBy;
+  record.isGift = false;
+  saveRecords();
+  updateOrderStatus(order.orderId, record.receivedQty);
+  renderRecords();
+  closeLinkOrderSheet();
+  showToast('✓ 已串接訂單');
+}
+
+function markAsGift() {
+  const record = records.find(r => r.id === _linkingRecordId);
+  if (!record) return;
+  record.isGift = true;
+  saveRecords();
+  renderRecords();
+  closeLinkOrderSheet();
+  showToast('已標記為試用品');
+}
+
+function cancelGift() {
+  const record = records.find(r => r.id === _linkingRecordId);
+  if (!record) return;
+  record.isGift = false;
+  saveRecords();
+  renderRecords();
+  closeLinkOrderSheet();
+  showToast('已取消試用品標記');
+}
+
+function goToOrderPage() {
+  closeLinkOrderSheet();
+  window.location.href = 'order.html';
+}
+
+
+</script>
+</body>
+</html>

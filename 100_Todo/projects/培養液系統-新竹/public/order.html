@@ -1,0 +1,1247 @@
+﻿<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>培養液管理系統 — 訂貨管理</title>
+  <link rel="manifest" href="manifest.json">
+  <meta name="theme-color" content="#9590D0">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="default">
+  <link rel="stylesheet" href="design.css">
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script src="tailwind-config.js"></script>
+  <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+TC:wght@400;500;600&family=Figtree:wght@400;500;600;700&display=swap" rel="stylesheet" />
+  <script src="design.js" defer></script>
+  <!-- Firebase bridge -->
+  <script type="module">
+    import { initFirebaseApp, getOrders, saveOrder, getLatestPandian, updateOrderStatus, appendKucunLog as fsLog, getJinhuoRecords, getLatestBeipan, getKucunChangelogByRange, getPandianHistory, getGlobalSettings, getStaffConfig, getProductsConfig, getVendorsConfig } from './firebase-service.js?v=21';
+    try { await initFirebaseApp(); } catch(e) { console.error('[Firebase] 初始化失敗', e); }
+    window._fb = { getOrders, saveOrder, getLatestPandian, updateOrderStatus, fsLog, getJinhuoRecords, getLatestBeipan, getKucunChangelogByRange, getPandianHistory, getGlobalSettings, getStaffConfig, getProductsConfig, getVendorsConfig };
+    try {
+      const settings = await getGlobalSettings();
+      if (settings && typeof window.applyGlobalSettings === 'function') window.applyGlobalSettings(settings);
+    } catch (e) { console.warn('[global_settings] 讀取失敗，使用內建預設', e); }
+    try {
+      const rows = await getProductsConfig();
+      if (typeof window.resolveProductsFromConfig === 'function') window.resolveProductsFromConfig(rows);
+    } catch (e) { console.warn('[products_config] 讀取失敗，使用內建預設', e); }
+    try {
+      const vendors = await getVendorsConfig();
+      if (vendors && vendors.length) {
+        window.VENDOR_META = Object.fromEntries(vendors.map(v => [v.id, { contact: v.contact, leadtime: v.leadtime }]));
+      }
+    } catch (e) { console.warn('[vendors_config] 讀取失敗，使用內建預設', e); }
+    window.__fbDone = true;
+    window.dispatchEvent(new CustomEvent('fb-ready'));
+  </script>
+  <style>
+    /* ── 訂貨管理頁面專屬樣式 ── */
+    .staff-select {
+      flex:1; height:40px; border:1.5px solid #E2E8F0; border-radius:10px;
+      background:#F8FAFC; color:#0F172A; font-size:14px; padding:0 10px;
+      outline:none; font-family:'Noto Sans TC',sans-serif;
+      -webkit-appearance:none; appearance:none;
+      background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='8' viewBox='0 0 12 8'%3E%3Cpath d='M1 1l5 5 5-5' stroke='%239590D0' stroke-width='1.5' fill='none' stroke-linecap='round'/%3E%3C/svg%3E");
+      background-repeat:no-repeat; background-position:right 10px center; padding-right:28px;
+    }
+    .staff-select:focus { border-color:#9590D0; }
+
+    .vendor-header {
+      display: flex; align-items: center; justify-content: space-between;
+      padding: 12px 16px; background: #F8F7FD; border-bottom: 1px solid #E2E4F4;
+    }
+
+    .order-table { width: 100%; border-collapse: collapse; }
+    .order-table thead th {
+      font-size: 11px; color: #94a3b8; font-weight: 600; text-align: left;
+      padding: 7px 12px; border-bottom: 1px solid #f1f5f9; background: #fafafa;
+      letter-spacing: 0.02em;
+    }
+    .order-table tbody tr { border-bottom: 1px solid #f8fafc; transition: background 0.1s; }
+    .order-table tbody tr:last-child { border-bottom: none; }
+    .order-table tbody td { padding: 9px 12px; font-size: 14px; vertical-align: middle; }
+
+    /* row 背景繼承自 design.css；此頁 table row 另加左側色條 */
+    .row-warn      { border-left: 3px solid #F97316; }
+    .row-crit      { border-left: 3px solid #EF4444; }
+    .row-ok        { border-left: 3px solid transparent; }
+    .row-unscanned { border-left: 3px solid #e2e8f0; }
+
+    .status-ok   { color: #16a34a; font-weight: 600; }
+    .status-warn { color: #ea580c; font-weight: 600; }
+    .status-crit { color: #dc2626; font-weight: 600; }
+    .status-dash { color: #cbd5e1; }
+
+    .order-input {
+      width: 76px; text-align: center; padding: 5px 8px; border-radius: 6px;
+      border: 1px solid #e2e8f0; font-size: 14px; background: white;
+      transition: border-color 0.15s; outline: none;
+    }
+    .order-input:focus { border-color: #9590D0; box-shadow: 0 0 0 2px rgba(149,144,208,0.15); }
+    .order-input:not(:placeholder-shown) { border-color: #9590D0; background: #F8F7FD; font-weight: 600; color: #9590D0; }
+
+    .stub-page {
+      display: flex; flex-direction: column; align-items: center;
+      justify-content: center; min-height: 60vh; color: #94a3b8; text-align: center;
+    }
+
+    @media print {
+      #app-header, aside, #order-submit-bar, .no-print { display: none !important; }
+      main { margin-left: 0 !important; padding: 16px !important; }
+      .card { box-shadow: none !important; border: 1px solid #ddd !important; page-break-inside: avoid; }
+      .order-input { border: 1px solid #aaa; }
+      body { font-size: 12px; background: white; }
+    }
+  </style>
+</head>
+<body class="bg-slate-50 text-slate-800">
+  <!-- MOBILE NAV OVERLAY -->
+  <div id="nav-overlay" onclick="closeNav()"></div>
+
+  <!-- MOBILE NAV DRAWER -->
+  <div id="nav-drawer">
+    <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:16px;padding:0 4px">
+      <div style="display:flex;align-items:center;gap:8px">
+        <img src="icon-192.png" style="width:28px;height:28px;border-radius:8px" alt="logo">
+        <span style="font-weight:600;font-size:14px;color:#1e293b">培養液管理系統</span>
+      </div>
+      <button onclick="closeNav()" style="padding:4px;border-radius:8px;border:none;background:none;cursor:pointer;color:#94a3b8">
+        <svg style="width:20px;height:20px" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"/></svg>
+      </button>
+    </div>
+    <div class="sidebar-link" onclick="location.href='gupan.html'">
+      <svg fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 012-2h2a2 2 0 012 2m-6 9l2 2 4-4"/></svg>
+      明日估盤
+    </div>
+    <div class="sidebar-link" onclick="location.href='beipan.html'">
+      <svg fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19.428 15.428a2 2 0 00-1.022-.547l-2.387-.477a6 6 0 00-3.86.517l-.318.158a6 6 0 01-3.86.517L6.05 15.21a2 2 0 00-1.806.547M8 4h8l-1 1v5.172a2 2 0 00.586 1.414l5 5c1.26 1.26.367 3.414-1.415 3.414H4.828c-1.782 0-2.674-2.154-1.414-3.414l5-5A2 2 0 009 10.172V5L8 4z"/></svg>
+      明日備盤
+    </div>
+    <div class="sidebar-link" onclick="location.href='pandian.html'">
+      <svg fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 012-2h2a2 2 0 012 2M9 12h6m-6 4h6"/></svg>
+      盤點管理
+    </div>
+    <div class="sidebar-link active">
+      <svg fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M3 3h2l.4 2M7 13h10l4-8H5.4M7 13L5.4 5M7 13l-2.293 2.293c-.63.63-.184 1.707.707 1.707H17m0 0a2 2 0 100 4 2 2 0 000-4zm-8 2a2 2 0 11-4 0 2 2 0 014 0z"/></svg>
+      訂貨管理
+    </div>
+    <div class="sidebar-link" onclick="location.href='jinhuo.html'">
+      <svg fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M20 7l-8-4-8 4m16 0l-8 4m8-4v10l-8 4m0-10L4 7m8 4v10M4 7v10l8 4"/></svg>
+      進貨記錄
+    </div>
+    <div class="sidebar-link" onclick="location.href='kucun.html'">
+      <svg fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 19v-6a2 2 0 00-2-2H5a2 2 0 00-2 2v6a2 2 0 002 2h2a2 2 0 002-2zm0 0V9a2 2 0 012-2h2a2 2 0 012 2v10m-6 0a2 2 0 002 2h2a2 2 0 002-2m0 0V5a2 2 0 012-2h2a2 2 0 012 2v14a2 2 0 01-2 2h-2a2 2 0 01-2-2z"/></svg>
+      庫存總覽
+    </div>
+    <div class="mt-auto" style="margin-top:auto;padding-top:16px;border-top:1px solid #f1f5f9">
+      <div class="sidebar-link" onclick="location.href='admin.html'">
+        <svg fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M10.325 4.317c.426-1.756 2.924-1.756 3.35 0a1.724 1.724 0 002.573 1.066c1.543-.94 3.31.826 2.37 2.37a1.724 1.724 0 001.065 2.572c1.756.426 1.756 2.924 0 3.35a1.724 1.724 0 00-1.066 2.573c.94 1.543-.826 3.31-2.37 2.37a1.724 1.724 0 00-2.572 1.065c-.426 1.756-2.924 1.756-3.35 0a1.724 1.724 0 00-2.573-1.066c-1.543.94-3.31-.826-2.37-2.37a1.724 1.724 0 00-1.065-2.572c-1.756-.426-1.756-2.924 0-3.35a1.724 1.724 0 001.066-2.573c-.94-1.543.826-3.31 2.37-2.37.996.608 2.296.07 2.572-1.065z"/><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 12a3 3 0 11-6 0 3 3 0 016 0z"/></svg>
+        後台設定
+      </div>
+    </div>
+  </div>
+
+  <!-- Fixed Top Header -->
+  <header id="app-header" class="fixed top-0 left-0 right-0 h-14 bg-white border-b border-slate-200 flex items-center justify-between px-4 z-30 shadow-sm">
+    <div class="flex items-center gap-3">
+      <button class="md:hidden w-9 h-9 flex items-center justify-center rounded-lg hover:bg-slate-100 text-slate-500 transition-colors" onclick="openNav()">
+        <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 6h16M4 12h16M4 18h16"/></svg>
+      </button>
+      <img src="icon-192.png" class="w-7 h-7 rounded-lg flex-shrink-0" alt="logo">
+      <span class="font-heading font-semibold text-slate-800 text-base">培養液管理系統</span>
+    </div>
+    <div class="flex items-center gap-3">
+      <span class="text-sm text-slate-500 tabular hidden md:block" id="today-display"></span>
+      <span id="fetch-time-badge" class="hidden items-center gap-1 text-xs text-slate-400 md:flex"></span>
+      <div class="w-8 h-8 rounded-full bg-primary-light flex items-center justify-center text-xs font-bold text-primary-dark">ZY</div>
+    </div>
+  </header>
+
+  <div class="flex min-h-screen pt-14">
+
+    <!-- Sidebar -->
+    <aside class="hidden md:flex fixed left-0 top-14 bottom-0 w-52 flex-col border-r border-slate-200 bg-white z-20 px-3 py-4 gap-1 overflow-y-auto">
+      <div class="sidebar-link" onclick="location.href='gupan.html'">
+        <svg fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 012-2h2a2 2 0 012 2m-6 9l2 2 4-4"/></svg>
+        明日估盤
+      </div>
+      <div class="sidebar-link" onclick="location.href='beipan.html'">
+        <svg fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19.428 15.428a2 2 0 00-1.022-.547l-2.387-.477a6 6 0 00-3.86.517l-.318.158a6 6 0 01-3.86.517L6.05 15.21a2 2 0 00-1.806.547M8 4h8l-1 1v5.172a2 2 0 00.586 1.414l5 5c1.26 1.26.367 3.414-1.415 3.414H4.828c-1.782 0-2.674-2.154-1.414-3.414l5-5A2 2 0 009 10.172V5L8 4z"/></svg>
+        明日備盤
+      </div>
+      <div class="sidebar-link" onclick="location.href='pandian.html'">
+        <svg fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 012-2h2a2 2 0 012 2M9 12h6m-6 4h6"/></svg>
+        盤點管理
+      </div>
+      <div class="sidebar-link active">
+        <svg fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M3 3h2l.4 2M7 13h10l4-8H5.4M7 13L5.4 5M7 13l-2.293 2.293c-.63.63-.184 1.707.707 1.707H17m0 0a2 2 0 100 4 2 2 0 000-4zm-8 2a2 2 0 11-4 0 2 2 0 014 0z"/></svg>
+        訂貨管理
+      </div>
+      <div class="sidebar-link" onclick="location.href='jinhuo.html'">
+        <svg fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M20 7l-8-4-8 4m16 0l-8 4m8-4v10l-8 4m0-10L4 7m8 4v10M4 7v10l8 4"/></svg>
+        進貨記錄
+      </div>
+      <div class="sidebar-link" onclick="location.href='kucun.html'">
+        <svg fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 19v-6a2 2 0 00-2-2H5a2 2 0 00-2 2v6a2 2 0 002 2h2a2 2 0 002-2zm0 0V9a2 2 0 012-2h2a2 2 0 012 2v10m-6 0a2 2 0 002 2h2a2 2 0 002-2m0 0V5a2 2 0 012-2h2a2 2 0 012 2v14a2 2 0 01-2 2h-2a2 2 0 01-2-2z"/></svg>
+        庫存總覽
+      </div>
+      <div class="mt-auto" style="margin-top:auto;padding-top:12px;border-top:1px solid #f1f5f9">
+        <div class="sidebar-link" onclick="location.href='admin.html'">
+          <svg fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M10.325 4.317c.426-1.756 2.924-1.756 3.35 0a1.724 1.724 0 002.573 1.066c1.543-.94 3.31.826 2.37 2.37a1.724 1.724 0 001.065 2.572c1.756.426 1.756 2.924 0 3.35a1.724 1.724 0 00-1.066 2.573c.94 1.543-.826 3.31-2.37 2.37a1.724 1.724 0 00-2.572 1.065c-.426 1.756-2.924 1.756-3.35 0a1.724 1.724 0 00-2.573-1.066c-1.543.94-3.31-.826-2.37-2.37a1.724 1.724 0 00-1.065-2.572c-1.756-.426-1.756-2.924 0-3.35a1.724 1.724 0 001.066-2.573c-.94-1.543.826-3.31 2.37-2.37.996.608 2.296.07 2.572-1.065z"/><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 12a3 3 0 11-6 0 3 3 0 016 0z"/></svg>
+          後台設定
+        </div>
+      </div>
+    </aside>
+
+    <!-- Main content -->
+    <main class="flex-1 md:ml-52 px-4 md:px-6 py-5 pb-28 md:pb-8">
+
+        <!-- ── 訂貨管理 ── -->
+        <div id="page-order">
+
+          <!-- Input view -->
+          <div id="order-input-view">
+            <div class="flex items-start justify-between mb-5">
+              <div>
+                <h1 class="heading text-2xl font-bold text-slate-800 flex items-center gap-2">
+                  <svg class="w-5 h-5 text-slate-400" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M3 3h2l.4 2M7 13h10l4-8H5.4M7 13L5.4 5M7 13l-2.293 2.293c-.63.63-.184 1.707.707 1.707H17m0 0a2 2 0 100 4 2 2 0 000-4zm-8 2a2 2 0 11-4 0 2 2 0 014 0z"/></svg>
+                  訂貨管理
+                </h1>
+                <p class="text-sm text-slate-500 mt-1">根據最新盤點管理結果填寫本次訂購數量</p>
+              </div>
+              <div class="flex items-center gap-2" id="header-action-area">
+                <button onclick="buildOrderPage()" class="btn-secondary text-xs px-3 py-1.5 no-print">↻ 重新讀取盤點結果</button>
+              </div>
+            </div>
+
+            <!-- 訂貨人 -->
+            <div class="card mb-4 flex items-center gap-3">
+              <label class="text-sm font-semibold text-slate-600 whitespace-nowrap">訂貨人</label>
+              <select class="staff-select" id="order-staff">
+                <option value="">（選擇）</option>
+              </select>
+            </div>
+
+            <!-- Pandian info card -->
+            <div id="order-pandian-card" class="card mb-5 hidden">
+              <div class="flex items-center justify-between">
+                <div>
+                  <div class="font-semibold text-slate-700" id="pandian-date-label"></div>
+                  <div class="text-sm text-slate-500 mt-0.5" id="pandian-meta-label"></div>
+                </div>
+                <div id="pandian-alert-badge" class="hidden px-3 py-1.5 rounded-full text-sm font-semibold"></div>
+              </div>
+            </div>
+
+            <!-- No data card -->
+            <div id="order-no-data" class="card mb-5 hidden">
+              <div class="flex flex-col items-center py-10 text-center">
+                <div class="text-5xl mb-4">📱</div>
+                <div class="font-medium text-slate-600 text-base">尚無盤點管理記錄</div>
+                <div class="text-sm text-slate-400 mt-1">請先用手機開啟 gupan.html 完成盤點管理</div>
+                <div class="text-xs text-slate-300 mt-3">完成盤點後，在同一台電腦重新整理此頁即可自動帶入</div>
+              </div>
+            </div>
+
+            <!-- 訂單進行中提示條 -->
+            <div id="order-pending-hint" class="hidden mb-4">
+              <a href="jinhuo.html"
+                 style="display:flex;align-items:center;gap:8px;padding:10px 14px;background:#EFF6FF;border:1px solid #BFDBFE;border-radius:10px;color:#1D4ED8;font-size:13px;text-decoration:none;font-weight:600">
+                <span>📦</span>
+                <span id="order-pending-hint-text">目前有 N 張訂單進行中</span>
+                <span style="margin-left:auto;font-size:12px">前往進貨記錄 →</span>
+              </a>
+            </div>
+
+            <!-- Section A: 培養液（批次訂購）-->
+            <div class="text-xs font-semibold text-slate-400 uppercase tracking-widest mb-3 mt-1 flex items-center gap-2">
+              <span class="flex-1 h-px bg-slate-200"></span>
+              <span class="px-2">培養液（批次訂購）</span>
+              <span class="flex-1 h-px bg-slate-200"></span>
+            </div>
+            <div id="order-medium-groups" class="space-y-4 mb-5"></div>
+
+            <!-- Section B: 耗材 / 試劑（一般訂購）-->
+            <div class="text-xs font-semibold text-slate-400 uppercase tracking-widest mb-3 flex items-center gap-2">
+              <span class="flex-1 h-px bg-slate-200"></span>
+              <span class="px-2">耗材 / 試劑（一般訂購）</span>
+              <span class="flex-1 h-px bg-slate-200"></span>
+            </div>
+            <div id="order-groups" class="space-y-4"></div>
+
+            <!-- Submit bar -->
+            <div id="order-submit-bar" class="mt-6 flex items-center justify-between bg-white border border-slate-200 rounded-xl p-4 shadow-sm no-print">
+              <div class="text-sm text-slate-500">
+                已填訂購數量：<span id="order-filled-count" class="font-semibold text-slate-700">0</span> 項
+              </div>
+              <button onclick="previewOrder()" class="btn-primary">預覽訂單 →</button>
+            </div>
+          </div>
+
+          <!-- Result view (State B: 預覽 / State C: 已鎖定後短暫顯示) -->
+          <div id="order-result-view" class="hidden">
+            <div class="flex items-center justify-between mb-5 no-print">
+              <h1 class="text-xl font-semibold text-slate-800">📋 訂單預覽</h1>
+              <div class="flex gap-2">
+                <button onclick="window.print()" class="btn-secondary">🖨️ 列印</button>
+                <button onclick="backToOrder()" class="btn-secondary">← 返回修改</button>
+                <button onclick="confirmOrder()" class="btn-primary">✅ 確認送出並存檔</button>
+              </div>
+            </div>
+            <div id="order-result-content"></div>
+          </div>
+
+        </div>
+
+        <!-- ── Stub pages ── -->
+        <div id="page-beipan" class="hidden">
+          <div class="stub-page">
+            <div class="text-5xl mb-4">📋</div>
+            <div class="font-semibold text-slate-500 text-lg">明日備盤</div>
+            <div class="text-sm mt-2 text-slate-400">請開啟 beipan.html 使用手機版備盤功能</div>
+          </div>
+        </div>
+        <div id="page-receipt" class="hidden">
+          <div class="stub-page">
+            <div class="text-5xl mb-4">📦</div>
+            <div class="font-semibold text-slate-500 text-lg">進貨記錄</div>
+            <div class="text-sm mt-2 text-slate-400">Session 6 開發中</div>
+          </div>
+        </div>
+        <div id="page-stock-overview" class="hidden">
+          <div class="stub-page">
+            <div class="text-5xl mb-4">📊</div>
+            <div class="font-semibold text-slate-500 text-lg">庫存總覽</div>
+            <div class="text-sm mt-2 text-slate-400">Session 6 開發中</div>
+          </div>
+        </div>
+        <div id="page-admin" class="hidden">
+          <div class="stub-page">
+            <div class="text-5xl mb-4">⚙️</div>
+            <div class="font-semibold text-slate-500 text-lg">後台設定</div>
+            <div class="text-sm mt-2 text-slate-400">Session 6 開發中</div>
+          </div>
+        </div>
+
+    </main>
+  </div>
+
+  <script src="shared.js?v=24"></script>
+  <script>
+  // ═══════════════════════════════════════════════════════════════
+  // MEDIUM_CONFIG — 培養液批次訂購（LifeGlobal / Vitrolife）
+  // 這些品項不在一般 ORDER_CONFIG 廠商卡片中
+  // ═══════════════════════════════════════════════════════════════
+  // 廠商聯絡資訊（廠商層級，不放進 PRODUCTS）
+  // ═══════════════════════════════════════════════════════════════
+  const DEFAULT_VENDOR_META = {
+    '弘優': { contact:'小花 / Summer', leadtime:'1–2 週' },
+    '亞樸': { contact:'Edward',        leadtime:'2–3 週' },
+    '億宸': { contact:'Raphael',       leadtime:'1–2 週' },
+    '磊柏': { contact:'Sherry Peng',   leadtime:'約 1 個月' },
+    '明美': { contact:'Eric',          leadtime:'當天到' },
+  };
+  let VENDOR_META = DEFAULT_VENDOR_META;
+  // 廠商聯絡資訊在 VENDOR_META 裡找不到時的預設值，取代原本「直接跳過品項」的靜默失敗
+  const FALLBACK_VENDOR_META = { contact:'（聯絡人未設定）', leadtime:'（交期未設定）' };
+  function vendorMeta(v) { return VENDOR_META[v] || FALLBACK_VENDOR_META; }
+
+  // ═══════════════════════════════════════════════════════════════
+  // MEDIUM_CONFIG — 有原廠品牌的培養液（Vitrolife / LifeGlobal）
+  // 依 brand 欄位分組；brand=null 的品項不在此區
+  // ═══════════════════════════════════════════════════════════════
+  // 兩者都改成函式，可以在 PRODUCTS／VENDOR_META 從 Firestore 解析完後重新呼叫一次
+  function buildMediumConfig() {
+    const brandMap = {};
+    PRODUCTS.forEach(p => {
+      if (!p.gupanId || !p.brand || p.hidden || p.paused) return;
+      if (!brandMap[p.brand]) brandMap[p.brand] = {
+        brand:   p.brand,
+        vendor:  p.vendor,
+        contact: vendorMeta(p.vendor).contact,
+        items:   [],
+      };
+      brandMap[p.brand].items.push({
+        itemId:     p.gupanId,
+        orderId:    p.gupanId,
+        name:       p.name,
+        unit:       p.unit,
+        target:     p.target    || 0,
+        reorderQty: p.reorderQty,
+        note:       p.orderNote || '',
+        noForecast: !!p.noForecast,
+      });
+    });
+    return Object.values(brandMap);
+  }
+
+  // ═══════════════════════════════════════════════════════════════
+  // ORDER_CONFIG — brand=null 的品項，依廠商分組
+  // 有 brand 的品項（Vitrolife/LifeGlobal）已在 MEDIUM_CONFIG，不重複出現
+  // 廠商聯絡資訊查不到時改用 vendorMeta() 的預設值顯示，不再直接跳過整個品項
+  // ═══════════════════════════════════════════════════════════════
+  function buildOrderConfigList() {
+    const vendorMap = {};
+    PRODUCTS.forEach(p => {
+      if (!p.gupanId || p.brand !== null || p.hidden || p.paused) return; // 跳過有品牌、隱藏、或暫停叫貨的品項
+      const v = p.vendor;
+      if (!vendorMap[v]) vendorMap[v] = [];
+      vendorMap[v].push({
+        itemId:     p.gupanId,
+        orderId:    p.gupanId,
+        name:       p.name,
+        unit:       p.unit,
+        target:     p.target    || 0,
+        reorderQty: p.reorderQty,
+        note:       p.orderNote || '',
+        noForecast: !!p.noForecast,
+      });
+    });
+    return Object.entries(vendorMap).map(([vendor, items]) => ({
+      vendor,
+      contact:  vendorMeta(vendor).contact,
+      leadtime: vendorMeta(vendor).leadtime,
+      items,
+    }));
+  }
+
+  let MEDIUM_CONFIG = buildMediumConfig();
+  let ORDER_CONFIG = buildOrderConfigList();
+
+  // 填充訂貨人選單（先用 shared.js 內建預設立即渲染，Firebase ready 後嘗試改用 staff_config）
+  let EFFECTIVE_STAFF_LIST = (typeof STAFF_LIST !== 'undefined' ? STAFF_LIST : []);
+  function renderStaffOptions() {
+    const el = document.getElementById('order-staff');
+    if (!el) return;
+    const prev = el.value;
+    el.innerHTML = '<option value="">（選擇）</option>' + EFFECTIVE_STAFF_LIST.map(n => `<option>${n}</option>`).join('');
+    if (prev && EFFECTIVE_STAFF_LIST.includes(prev)) el.value = prev;
+  }
+  renderStaffOptions();
+
+  async function resolveStaffList() {
+    try {
+      const rows = await window._fb?.getStaffConfig?.();
+      if (!rows || !rows.length) return;
+      EFFECTIVE_STAFF_LIST = rows.filter(r => r.active !== false)
+        .sort((a, b) => (a.sortOrder ?? 0) - (b.sortOrder ?? 0))
+        .map(r => r.name);
+      renderStaffOptions();
+    } catch (e) {
+      console.warn('[resolveStaffList] 讀取 staff_config 失敗，使用程式內建預設', e);
+    }
+  }
+  if (window.__fbDone) resolveStaffList();
+  else window.addEventListener('fb-ready', resolveStaffList, { once: true });
+
+  // ═══════════════════════════════════════════════════════════════
+  // State
+  // ═══════════════════════════════════════════════════════════════
+  let actualMap = {};      // itemId → { id, name, unit, actual, target }
+  let intransitMap = {};   // orderId → { name, vendor, unit, orderQty } (aggregated pending)
+  let pandianMeta = null;
+  let activeOrders = [];   // all pending/partial orders from order-history
+
+  // 月使用量 / 應有效期與瓶數 欄位用的資料（近 90 天，供 calcMonthlyUsage / calcProductInfo 共用）
+  let usageJinhuo = [];
+  let usageBeipan = null;
+  let usageChangelog = [];
+  let usagePandianHistory = [];
+
+  async function loadUsageData() {
+    try {
+      const ninetyDaysAgo = new Date();
+      ninetyDaysAgo.setDate(ninetyDaysAgo.getDate() - 90);
+      ninetyDaysAgo.setHours(0, 0, 0, 0);
+      const [jinhuo, beipan, changelog, pandianHistory] = await Promise.all([
+        window._fb.getJinhuoRecords(),
+        window._fb.getLatestBeipan(),
+        window._fb.getKucunChangelogByRange(ninetyDaysAgo.toISOString(), new Date().toISOString()),
+        window._fb.getPandianHistory(),
+      ]);
+      usageJinhuo = jinhuo || [];
+      usageBeipan = beipan || null;
+      usageChangelog = changelog || [];
+      usagePandianHistory = pandianHistory || [];
+    } catch(e) {
+      console.warn('[order] 用量資料讀取失敗', e);
+      usageJinhuo = []; usageBeipan = null; usageChangelog = []; usagePandianHistory = [];
+    }
+  }
+
+  // 近 30 / 31–60 / 61–90 天三個區間的實際數字（不做箭頭，只給數字，由近到遠排列，跟表頭「(30/60/90)」一致）
+  // 只適用走備盤流程、changelog 有逐日消耗紀錄的品項；非備盤試劑/耗材沒有這個粒度，不適用。
+  function calcThreeMonthBuckets(productId, changelog) {
+    const CONSUME_ACTIONS = ['beipan', 'beipan_addon'];
+    const now = Date.now();
+    function sumBucket(daysFrom, daysTo) {
+      const from = now - daysTo * 86400000;
+      const to   = now - daysFrom * 86400000;
+      let sum = 0;
+      (changelog || []).forEach(log => {
+        if (log.productId !== productId || log.source !== 'beipan') return;
+        if (!CONSUME_ACTIONS.includes(log.action)) return;
+        const t = getLogTime(log);
+        if (!t) return;
+        const ts = new Date(t).getTime();
+        if (ts >= from && ts < to) sum += Math.abs(log.bottlesOpened ?? log.qtyDelta ?? 0);
+      });
+      return parseFloat(sum.toFixed(1));
+    }
+    return [sumBucket(0, 30), sumBucket(30, 60), sumBucket(60, 90)];
+  }
+
+  function buildBucketsHtml(buckets) {
+    return buckets.map(v => Math.ceil(v)).join(' / ');
+  }
+
+  // 非備盤品項：把 shared.js calcPandianDeltaBuckets() 回傳的近幾次盤點區間換算月用量列出來，
+  // 跟 buildBucketsHtml 同樣「由近到遠 / 分隔」的呈現方式（ZY 確認不用特別標註區分）。
+  function buildPandianBucketsHtml(buckets) {
+    if (!buckets || buckets.length === 0) return '';
+    return buckets.map(b => Math.ceil(b.monthlyUsage)).join(' / ');
+  }
+
+  // ═══════════════════════════════════════════════════════════════
+  // Module navigation
+  // ═══════════════════════════════════════════════════════════════
+  const MODULE_TITLES = {
+    beipan: '明日備盤', receipt: '進貨記錄',
+    'stock-overview': '庫存總覽', order: '訂貨管理', admin: '後台設定'
+  };
+
+  function switchModule(mod) {
+    ['beipan','receipt','stock-overview','order','admin'].forEach(m => {
+      document.getElementById(`page-${m}`).classList.add('hidden');
+      document.getElementById(`nav-${m}`).classList.remove('nav-active');
+    });
+    document.getElementById(`page-${mod}`).classList.remove('hidden');
+    document.getElementById(`nav-${mod}`).classList.add('nav-active');
+    document.getElementById('header-module-title').textContent = MODULE_TITLES[mod] || '';
+  }
+
+  // ═══════════════════════════════════════════════════════════════
+  // Load pandian-result
+  // ═══════════════════════════════════════════════════════════════
+  async function loadPandianResult() {
+    actualMap = {};
+    pandianMeta = null;
+    try {
+      const data = await window._fb.getLatestPandian();
+      if (!data) return false;
+      pandianMeta = data;
+      const source = data.allValues || data.summary || [];
+      source.forEach(it => {
+        if (it.id) actualMap[it.id] = it;
+      });
+      return true;
+    } catch(e) { return false; }
+  }
+
+  // ═══════════════════════════════════════════════════════════════
+  // Load in-transit (previous pending order-result)
+  // ═══════════════════════════════════════════════════════════════
+  async function loadIntransit() {
+    intransitMap = {};
+    activeOrders = [];
+    try {
+      let history = await window._fb.getOrders();
+      // Cloud First：Firestore 為空時，強制清除本機快取，不允許本機自作主張上傳
+      if (history.length === 0) {
+        localStorage.removeItem('order-result');
+        localStorage.removeItem('order-history');
+      }
+      history.forEach(order => {
+        if (!['pending', 'partial'].includes(order.status)) return;
+        activeOrders.push(order);
+        (order.orders || []).forEach(o => {
+          const remaining = (o.orderQty||0) - (o.receivedQty || 0) - (o.cancelledQty||0);
+          if (remaining <= 0) return;
+          if (!intransitMap[o.orderId]) intransitMap[o.orderId] = { ...o, orderQty: 0, receivedQty: 0 };
+          intransitMap[o.orderId].orderQty += remaining;
+        });
+      });
+      // 相容 shim：kucun.html 仍讀 order-result，維持其待收貨 KPI 正確
+      const compatOrders = Object.values(intransitMap);
+      if (compatOrders.length > 0) {
+        localStorage.setItem('order-result', JSON.stringify({
+          status: 'pending',
+          date: activeOrders[0]?.date || '',
+          orders: compatOrders,
+        }));
+      } else {
+        localStorage.removeItem('order-result');
+      }
+    } catch(e) {}
+    const badge = document.getElementById('fetch-time-badge');
+    if (badge) {
+      const now = new Date();
+      const t = `${String(now.getHours()).padStart(2,'0')}:${String(now.getMinutes()).padStart(2,'0')}`;
+      badge.innerHTML = `<span class="w-1.5 h-1.5 rounded-full bg-green-500 inline-block flex-shrink-0"></span>資料更新 ${t}`;
+      badge.classList.remove('hidden');
+    }
+    // 更新提示條
+    const hint = document.getElementById('order-pending-hint');
+    if (hint) {
+      const n = activeOrders.length;
+      hint.classList.toggle('hidden', n === 0);
+      const t = document.getElementById('order-pending-hint-text');
+      if (t) t.textContent = `目前有 ${n} 張訂單進行中`;
+    }
+  }
+
+  function urgeOrder(orderId) {
+    const order = activeOrders.find(o => o.id === orderId);
+    if (!order) return;
+    const missing = (order.orders||[])
+      .filter(o => (o.orderQty - (o.receivedQty||0)) > 0)
+      .map(o => `${o.name} x ${o.orderQty-(o.receivedQty||0)} ${o.unit}`)
+      .join('、');
+    if (!missing) { showToast('此訂單已無欠貨品項。', 'warn'); return; }
+    const msg = `【催貨提醒】您好，我們在 ${order.date} 訂購的貨品，尚缺 ${missing}，再請協助確認交期，謝謝！`;
+    const modal = document.createElement('div');
+    modal.style.cssText = 'position:fixed;inset:0;background:rgba(0,0,0,.4);z-index:9999;display:flex;align-items:center;justify-content:center';
+    modal.innerHTML = `<div style="background:white;border-radius:16px;padding:24px;max-width:420px;width:90%;box-shadow:0 8px 32px rgba(0,0,0,.2)">
+      <div style="font-weight:700;font-size:16px;margin-bottom:12px">📱 催貨訊息預覽</div>
+      <div style="background:#F0FDF4;border:1px solid #BBF7D0;border-radius:10px;padding:14px;font-size:14px;line-height:1.7;color:#166534;margin-bottom:16px;white-space:pre-wrap">${msg}</div>
+      <div style="display:flex;gap:10px">
+        <button id="_urge_copy_btn" style="flex:1;padding:10px;background:#22C55E;color:white;border:none;border-radius:10px;font-size:14px;font-weight:600;cursor:pointer">📋 複製文字</button>
+        <button onclick="this.closest('._urge_modal').remove()" style="flex:1;padding:10px;background:#F1F5F9;color:#475569;border:none;border-radius:10px;font-size:14px;cursor:pointer">關閉</button>
+      </div>
+    </div>`;
+    modal.classList.add('_urge_modal');
+    modal.querySelector('#_urge_copy_btn').addEventListener('click', () => {
+      navigator.clipboard.writeText(msg).then(() => {
+        modal.querySelector('#_urge_copy_btn').textContent = '✓ 已複製';
+        setTimeout(() => modal.remove(), 800);
+      });
+    });
+    modal.addEventListener('click', e => { if (e.target === modal) modal.remove(); });
+    document.body.appendChild(modal);
+  }
+
+  // ═══════════════════════════════════════════════════════════════
+  // Build order page
+  // ═══════════════════════════════════════════════════════════════
+  async function buildOrderPage() {
+    // Firebase bridge 已在 fb-ready 前解析過 products_config／vendors_config，這裡重新計算才會吃到最新資料
+    MEDIUM_CONFIG = buildMediumConfig();
+    ORDER_CONFIG = buildOrderConfigList();
+    await Promise.all([loadIntransit(), loadUsageData()]);
+    const hasPandian = await loadPandianResult();
+
+    document.getElementById('order-pandian-card').classList.toggle('hidden', !hasPandian);
+    document.getElementById('order-no-data').classList.toggle('hidden', hasPandian);
+
+    if (hasPandian && pandianMeta) {
+      document.getElementById('pandian-date-label').textContent = `盤點管理　${pandianMeta.date}`;
+      document.getElementById('pandian-meta-label').textContent =
+        `盤點人：${pandianMeta.staff || '—'}　完成時間：${pandianMeta.completedAt || '—'}`;
+
+      const alertCount = (pandianMeta.summary || []).length;
+      const badge = document.getElementById('pandian-alert-badge');
+      badge.classList.remove('hidden');
+      if (alertCount > 0) {
+        badge.className = 'px-3 py-1.5 rounded-full text-sm font-semibold bg-orange-100 text-orange-700';
+        badge.textContent = `⚠️ ${alertCount} 項低於安全庫存警戒線`;
+      } else {
+        badge.className = 'px-3 py-1.5 rounded-full text-sm font-semibold bg-green-100 text-green-700';
+        badge.textContent = '✅ 所有已盤點品項高於警戒線';
+      }
+    }
+
+    buildVendorGroups();
+  }
+
+  function buildVendorGroups() {
+    buildMediumGroups();
+    const container = document.getElementById('order-groups');
+    container.innerHTML = ORDER_CONFIG.map(g => buildVendorCard(g)).join('');
+    updateFilledCount();
+  }
+
+  function buildMediumGroups() {
+    const container = document.getElementById('order-medium-groups');
+    container.innerHTML = MEDIUM_CONFIG.map(g => buildMediumCard(g)).join('');
+  }
+
+  function buildMediumCard(group) {
+    const rows = group.items.map(it => buildMediumItemRow(it)).join('');
+    return `<div class="bg-white rounded-xl border border-slate-200 shadow-sm overflow-hidden">
+      <div class="vendor-header">
+        <div class="flex items-center gap-3 flex-wrap">
+          <span class="font-semibold text-slate-800">${group.brand}</span>
+          <span class="text-xs text-slate-400 bg-slate-100 rounded-full px-2 py-0.5">廠商：${group.vendor}（${group.contact}）</span>
+        </div>
+      </div>
+      <div class="overflow-x-auto">
+        <table class="order-table">
+          <thead>
+            <tr>
+              <th style="min-width:140px">品項名稱</th>
+              <th style="width:100px">安全警戒線</th>
+              <th style="width:90px;white-space:nowrap">月使用量 <span style="font-weight:400;font-size:10px;color:#94a3b8">(30/60/90)</span></th>
+              <th style="width:80px">現有庫存</th>
+              <th style="min-width:80px">效期備註</th>
+              <th style="min-width:100px">應有效期與瓶數</th>
+              <th style="width:65px">在途</th>
+              <th style="width:100px">本次訂購</th>
+              <th style="width:50px">單位</th>
+            </tr>
+          </thead>
+          <tbody>${rows}</tbody>
+        </table>
+      </div>
+    </div>`;
+  }
+
+  function buildMediumItemRow(item) {
+    const a = actualMap[item.itemId];
+    const transit = intransitMap[item.orderId];
+
+    // 行底色（彈性供應商放最前面直接截斷，不受後面 a.actual===0 這種無視 target 的判斷影響）
+    let rowClass;
+    if (item.noForecast) rowClass = 'row-ok';
+    else if (!a) rowClass = 'row-unscanned';
+    else if (a.actual === 0) rowClass = 'row-crit';
+    else if (item.target != null && a.actual < item.target) rowClass = 'row-warn';
+    else rowClass = 'row-ok';
+
+    // 安全警戒線 + ⚠️
+    let safetyHtml;
+    if (item.noForecast) {
+      safetyHtml = `<span class="text-xs font-medium text-slate-500 bg-slate-100 rounded-full px-2 py-0.5">彈性進貨</span>`;
+    } else if (!a) {
+      safetyHtml = `<span class="text-slate-500 font-medium">${item.target ?? '—'}</span><span class="ml-1.5 text-xs text-slate-300">—</span>`;
+    } else if (item.target != null && a.actual < item.target) {
+      safetyHtml = `<span class="text-slate-500 font-medium">${item.target}</span><span class="ml-1.5 text-xs font-semibold text-orange-500 bg-orange-50 rounded-full px-1.5 py-0.5">⚠️ 警示</span>`;
+    } else {
+      safetyHtml = `<span class="text-slate-500 font-medium">${item.target ?? '—'}</span><span class="ml-1.5 text-xs font-semibold text-green-600 bg-green-50 rounded-full px-1.5 py-0.5">✓ 正常</span>`;
+    }
+
+    // 現有庫存
+    let actualHtml;
+    if (!a) actualHtml = '<span class="text-slate-300 text-xs">未盤點</span>';
+    else if (a.actual === 0) actualHtml = '<span class="status-crit font-bold">0</span>';
+    else actualHtml = `<span class="font-medium text-slate-700">${a.actual}</span>`;
+
+    // 效期備註
+    const noteText = a && a.note ? a.note : '';
+    const noteHtml = noteText
+      ? `<span class="text-xs text-slate-500">${noteText}</span>`
+      : `<span class="text-slate-300 text-xs">—</span>`;
+
+    // 在途
+    const transitHtml = transit
+      ? `<span class="text-blue-600 font-semibold">${transit.orderQty}</span>`
+      : `<span class="text-slate-300 text-xs">—</span>`;
+
+    // 月使用量（見 shared.js calcMonthlyUsage：走備盤流程用 changelog 逐日消耗，其餘退到盤點多期平均）
+    const product = GUPAN_MAP[item.itemId];
+    let usageHtml = `<span class="text-slate-300 text-xs">—</span>`;
+    let lotsHtml = `<span class="text-slate-300 text-xs">—</span>`;
+    if (product) {
+      const r = calcMonthlyUsage(product, { changelog: usageChangelog, jinhuo: usageJinhuo, pandianHistory: usagePandianHistory });
+      if (r.monthlyUsage > 0) {
+        // 走備盤流程、changelog 有逐日消耗紀錄的品項 → 顯示近 30/31-60/61-90 天三個數值（不做箭頭）
+        // 非備盤試劑/耗材沒有逐日紀錄，改顯示近幾次盤點區間換算的月用量（見 buildPandianBucketsHtml）
+        const isBeipanTracked = usageChangelog.some(l => l.productId === product.id && l.source === 'beipan');
+        const subHtml = isBeipanTracked
+          ? buildBucketsHtml(calcThreeMonthBuckets(product.id, usageChangelog))
+          : buildPandianBucketsHtml(calcPandianDeltaBuckets(product, usagePandianHistory, usageJinhuo));
+        usageHtml = `<div class="font-medium text-slate-700 text-sm">${Math.ceil(r.monthlyUsage)} ${item.unit}</div>`
+          + (subHtml ? `<div class="text-xs text-slate-400 mt-0.5" style="white-space:nowrap">${subHtml}</div>` : '');
+      }
+
+      const info = calcProductInfo(product, {
+        jinhuo: usageJinhuo, pandian: pandianMeta, beipan: usageBeipan,
+        order: activeOrders[0] || null, orderHistory: activeOrders, changelog: usageChangelog,
+      });
+      const activeLots = (info.lots || []).filter(l => l.qty > 0);
+      if (activeLots.length > 0) {
+        const shown = activeLots.slice(0, 2);
+        const rest  = activeLots.length - shown.length;
+        lotsHtml = shown.map(l => `<div class="text-xs text-slate-600">${l.expiry || '—'}　×${fmtNum(l.qty)}</div>`).join('')
+          + (rest > 0 ? `<div class="text-xs text-slate-400 mt-0.5">還有 ${rest} 批…</div>` : '');
+      }
+    }
+
+    return `<tr class="${rowClass}">
+      <td class="font-medium text-slate-800">${item.name}</td>
+      <td>${safetyHtml}</td>
+      <td>${usageHtml}</td>
+      <td>${actualHtml}</td>
+      <td>${noteHtml}</td>
+      <td>${lotsHtml}</td>
+      <td>${transitHtml}</td>
+      <td>
+        <input type="number" min="0" step="1" placeholder="—"
+          class="order-input" id="inp-${item.orderId}"
+          oninput="updateFilledCount()" />
+      </td>
+      <td class="text-slate-500 text-sm">${item.unit}</td>
+    </tr>`;
+  }
+
+  function buildVendorCard(group) {
+    const alertItems = group.items.filter(it => {
+      const a = actualMap[it.itemId];
+      return a && a.actual < it.target;
+    });
+    const alertBadge = alertItems.length > 0
+      ? `<span class="text-xs text-orange-600 bg-orange-50 border border-orange-200 rounded-full px-2 py-0.5">⚠️ ${alertItems.length} 項需注意</span>`
+      : '';
+
+    const rows = group.items.map(it => buildItemRow(it)).join('');
+
+    return `<div class="bg-white rounded-xl border border-slate-200 shadow-sm overflow-hidden">
+      <div class="vendor-header">
+        <div class="flex items-center gap-3 flex-wrap">
+          <span class="font-semibold text-slate-800">${group.vendor}</span>
+          <span class="text-sm text-slate-500">聯絡人：${group.contact}</span>
+          <span class="text-xs text-slate-400 bg-slate-100 rounded-full px-2 py-0.5">交期 ${group.leadtime}</span>
+          ${alertBadge}
+        </div>
+      </div>
+      <div class="overflow-x-auto">
+        <table class="order-table">
+          <thead>
+            <tr>
+              <th style="min-width:140px">品項名稱</th>
+              <th style="width:100px">安全警戒線</th>
+              <th style="width:90px;white-space:nowrap">月使用量 <span style="font-weight:400;font-size:10px;color:#94a3b8">(30/60/90)</span></th>
+              <th style="width:80px">現有庫存</th>
+              <th style="min-width:80px">效期備註</th>
+              <th style="width:75px">在途數量</th>
+              <th style="width:75px">月基準量</th>
+              <th style="width:65px">缺口</th>
+              <th style="width:100px">本次訂購</th>
+              <th style="width:50px">單位</th>
+            </tr>
+          </thead>
+          <tbody>${rows}</tbody>
+        </table>
+      </div>
+    </div>`;
+  }
+
+  function buildItemRow(item) {
+    const a = actualMap[item.itemId];
+    const transit = intransitMap[item.orderId];
+    const transitQty = transit ? transit.orderQty : 0;
+
+    // 行底色：由 actual vs target 決定（彈性供應商放最前面直接截斷，不受 a.actual===0 這種無視 target 的判斷影響）
+    let rowClass;
+    if (item.noForecast) {
+      rowClass = 'row-ok';
+    } else if (!a) {
+      rowClass = 'row-unscanned';
+    } else if (a.actual === 0) {
+      rowClass = 'row-crit';
+    } else if (a.actual < item.target) {
+      rowClass = 'row-warn';
+    } else {
+      rowClass = 'row-ok';
+    }
+
+    // 安全警戒線 + 狀態徽章
+    let safetyHtml;
+    if (item.noForecast) {
+      safetyHtml = `<span class="text-xs font-medium text-slate-500 bg-slate-100 rounded-full px-2 py-0.5">彈性進貨</span>`;
+    } else if (!a) {
+      safetyHtml = `<span class="text-slate-500 font-medium">${item.target}</span>
+        <span class="ml-1.5 text-xs text-slate-300">—</span>`;
+    } else if (a.actual < item.target) {
+      safetyHtml = `<span class="text-slate-500 font-medium">${item.target}</span>
+        <span class="ml-1.5 text-xs font-semibold text-orange-500 bg-orange-50 rounded-full px-1.5 py-0.5">⚠️ 警示</span>`;
+    } else {
+      safetyHtml = `<span class="text-slate-500 font-medium">${item.target}</span>
+        <span class="ml-1.5 text-xs font-semibold text-green-600 bg-green-50 rounded-full px-1.5 py-0.5">✓ 正常</span>`;
+    }
+
+    // 現有庫存
+    let actualHtml;
+    if (!a) {
+      actualHtml = '<span class="text-slate-300 text-xs">未盤點</span>';
+    } else if (a.actual === 0) {
+      actualHtml = '<span class="status-crit font-bold">0</span>';
+    } else {
+      actualHtml = `<span class="font-medium text-slate-700">${a.actual}</span>`;
+    }
+
+    // 在途數量
+    const transitHtml = transit
+      ? `<span class="text-blue-600 font-semibold">${transit.orderQty}</span>`
+      : `<span class="text-slate-300 text-xs">—</span>`;
+
+    // 月基準量
+    const reorderHtml = item.reorderQty != null
+      ? `<span class="text-slate-600 font-medium">${item.reorderQty}</span>`
+      : `<span class="text-slate-300 text-xs">—</span>`;
+
+    // 缺口 = max(0, reorderQty - actual - intransit)
+    let gapHtml;
+    if (!a || item.reorderQty == null) {
+      gapHtml = '<span class="text-slate-300 text-xs">—</span>';
+    } else {
+      const gap = item.reorderQty - a.actual - transitQty;
+      gapHtml = gap > 0
+        ? `<span class="text-orange-500 font-semibold">${gap}</span>`
+        : `<span class="text-slate-300 text-xs">—</span>`;
+    }
+
+    // 品項名稱 + 備註 tag
+    const nameHtml = item.note
+      ? `${item.name}<span class="text-xs text-slate-400 block leading-tight mt-0.5">${item.note}</span>`
+      : item.name;
+
+    // 效期備註（來自 gupan.html 填入的 note）
+    const noteText = a && a.note ? a.note : '';
+    const noteHtml = noteText
+      ? `<span class="text-xs text-slate-500">${noteText}</span>`
+      : `<span class="text-slate-300 text-xs">—</span>`;
+
+    // 月使用量（見 shared.js calcMonthlyUsage：走備盤流程用 changelog 逐日消耗，其餘退到盤點多期平均）
+    let usageHtml = `<span class="text-slate-300 text-xs">—</span>`;
+    const product = GUPAN_MAP[item.itemId];
+    if (product) {
+      const r = calcMonthlyUsage(product, { changelog: usageChangelog, jinhuo: usageJinhuo, pandianHistory: usagePandianHistory });
+      if (r.monthlyUsage > 0) {
+        const isBeipanTracked = usageChangelog.some(l => l.productId === product.id && l.source === 'beipan');
+        const subHtml = isBeipanTracked
+          ? buildBucketsHtml(calcThreeMonthBuckets(product.id, usageChangelog))
+          : buildPandianBucketsHtml(calcPandianDeltaBuckets(product, usagePandianHistory, usageJinhuo));
+        usageHtml = `<div class="font-medium text-slate-700 text-sm">${Math.ceil(r.monthlyUsage)} ${item.unit}</div>`
+          + (subHtml ? `<div class="text-xs text-slate-400 mt-0.5" style="white-space:nowrap">${subHtml}</div>` : '');
+      }
+    }
+
+    return `<tr class="${rowClass}">
+      <td class="font-medium text-slate-800">${nameHtml}</td>
+      <td>${safetyHtml}</td>
+      <td>${usageHtml}</td>
+      <td>${actualHtml}</td>
+      <td>${noteHtml}</td>
+      <td>${transitHtml}</td>
+      <td>${reorderHtml}</td>
+      <td>${gapHtml}</td>
+      <td>
+        <input type="number" min="0" step="1" placeholder="—"
+          class="order-input" id="inp-${item.orderId}"
+          oninput="updateFilledCount()" />
+      </td>
+      <td class="text-slate-500 text-sm">${item.unit}</td>
+    </tr>`;
+  }
+
+  function updateFilledCount() {
+    let count = 0;
+    const allCfg = [...MEDIUM_CONFIG.flatMap(g => g.items.map(it => it)), ...ORDER_CONFIG.flatMap(g => g.items)];
+    allCfg.forEach(it => {
+      const el = document.getElementById(`inp-${it.orderId}`);
+      if (el && el.value !== '' && parseFloat(el.value) > 0) count++;
+    });
+    document.getElementById('order-filled-count').textContent = count;
+  }
+
+  // ═══════════════════════════════════════════════════════════════
+  // Complete order
+  // ═══════════════════════════════════════════════════════════════
+  // 暫存預覽中的訂單（State B 專用，尚未寫入 localStorage）
+  let _pendingOrderResult = null;
+
+  function _collectOrders() {
+    const orders = [];
+    MEDIUM_CONFIG.forEach(g => {
+      g.items.forEach(it => {
+        const el = document.getElementById(`inp-${it.orderId}`);
+        const qty = el && el.value !== '' ? parseFloat(el.value) : null;
+        if (qty !== null && qty > 0) {
+          const a = actualMap[it.itemId];
+          orders.push({
+            orderId: it.orderId, itemId: it.itemId,
+            name: it.name, vendor: g.brand,
+            unit: it.unit, actual: a ? a.actual : null,
+            target: it.target ?? null, reorderQty: it.reorderQty, orderQty: qty,
+          });
+        }
+      });
+    });
+    ORDER_CONFIG.forEach(g => {
+      g.items.forEach(it => {
+        const el = document.getElementById(`inp-${it.orderId}`);
+        const qty = el && el.value !== '' ? parseFloat(el.value) : null;
+        if (qty !== null && qty > 0) {
+          const a = actualMap[it.itemId];
+          orders.push({
+            orderId: it.orderId, itemId: it.itemId,
+            name: it.name, vendor: g.vendor,
+            unit: it.unit, actual: a ? a.actual : null,
+            target: it.target, reorderQty: it.reorderQty, orderQty: qty,
+          });
+        }
+      });
+    });
+    return orders;
+  }
+
+  // State A → B：只預覽，不寫入 localStorage
+  function previewOrder() {
+    const orderedBy = document.getElementById('order-staff')?.value || '';
+    if (!orderedBy) { window.scrollTo({ top:0, behavior:'smooth' }); showToast('請先選擇訂貨人', 'warn'); return; }
+    const orders = _collectOrders();
+    if (orders.length === 0) {
+      showToast('尚未填寫任何訂購數量，請至少填寫一項。', 'warn');
+      return;
+    }
+    const now = new Date();
+    const dateStr = `${now.getFullYear()}/${String(now.getMonth()+1).padStart(2,'0')}/${String(now.getDate()).padStart(2,'0')}`;
+    const timeStr = `${String(now.getHours()).padStart(2,'0')}:${String(now.getMinutes()).padStart(2,'0')}`;
+    _pendingOrderResult = { date: dateStr, completedAt: timeStr, pandianDate: pandianMeta?.date || null, status: 'pending', orderedBy, orders };
+    showOrderResult(_pendingOrderResult, 'preview');
+  }
+
+  // State B → C → A：存檔、清空、回 A
+  async function confirmOrder() {
+    if (!_pendingOrderResult) return;
+
+    // Loading 防呆：按鈕 disable + 文字變更
+    const btn = document.querySelector('#order-result-view button[onclick="confirmOrder()"]');
+    if (btn) { btn.disabled = true; btn.textContent = '儲存中…'; }
+
+    const result = _pendingOrderResult;
+    result.id = `ord-${Date.now()}`;
+    try {
+      await window._fb.saveOrder(result);
+      const logTimestamp = new Date().toISOString(); // 同批訂貨共用同一時間戳，確保 kucun 能正確群組
+      for (const o of result.orders) {
+        await window._fb.fsLog({
+          id: `${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+          ts: logTimestamp,
+          source: 'order', action: 'order',
+          productId: (o.itemId || '').replace(/^[a-z]\d?-/, ''),
+          productName: o.name,
+          lotNumber: null,
+          qty: o.orderQty, qtyDelta: o.orderQty,
+          unit: o.unit, vendor: o.vendor,
+          operator: result.orderedBy || '',
+          note: `訂貨 ${o.orderQty} ${o.unit}，廠商：${o.vendor}（${result.orderedBy || '—'}）`,
+        });
+      }
+    } catch(e) {
+      console.warn('[confirmOrder] 儲存失敗', e);
+    } finally {
+      if (btn) { btn.disabled = false; btn.textContent = '✅ 確認送出並存檔'; }
+    }
+    _pendingOrderResult = null;
+
+    // 清空所有輸入欄並解鎖
+    MEDIUM_CONFIG.forEach(g => g.items.forEach(it => {
+      const el = document.getElementById(`inp-${it.orderId}`);
+      if (el) { el.value = ''; el.disabled = false; }
+    }));
+    ORDER_CONFIG.forEach(g => g.items.forEach(it => {
+      const el = document.getElementById(`inp-${it.orderId}`);
+      if (el) { el.value = ''; el.disabled = false; }
+    }));
+
+    // 回到 State A
+    document.getElementById('order-result-view').classList.add('hidden');
+    document.getElementById('order-input-view').classList.remove('hidden');
+    updateFilledCount();
+    await loadIntransit();
+
+    showToast('✅ 訂單已建立存檔', 'ok');
+  }
+
+  function showOrderResult(result, mode) {
+    document.getElementById('order-input-view').classList.add('hidden');
+    document.getElementById('order-result-view').classList.remove('hidden');
+    // 鎖定所有輸入欄：防止 Tab 鍵意外聚焦並竄改隱藏欄位的值
+    document.querySelectorAll('.order-input').forEach(el => { el.disabled = true; });
+
+    // Group by vendor
+    const byVendor = {};
+    result.orders.forEach(o => {
+      if (!byVendor[o.vendor]) byVendor[o.vendor] = [];
+      byVendor[o.vendor].push(o);
+    });
+
+    const banner = mode === 'preview'
+      ? `<div class="mb-4 p-3 bg-amber-50 border border-amber-200 rounded-xl text-sm text-amber-800 no-print">
+           📋 訂單預覽　${result.date} ${result.completedAt}　共 ${result.orders.length} 項
+           ${result.pandianDate ? `<span class="ml-2 text-amber-600">（根據 ${result.pandianDate} 盤點）</span>` : ''}
+           <div class="text-xs text-amber-600 mt-1">確認無誤後，點右上角「✅ 確認送出並存檔」完成鎖單；若需修改，點「← 返回修改」。</div>
+         </div>`
+      : `<div class="mb-4 p-3 bg-green-50 border border-green-200 rounded-xl text-sm text-green-800 no-print">
+           ✅ 訂貨清單已儲存　${result.date} ${result.completedAt}　共 ${result.orders.length} 項
+           ${result.pandianDate ? `<span class="ml-2 text-green-600">（根據 ${result.pandianDate} 盤點）</span>` : ''}
+         </div>`;
+    let html = banner;
+
+    Object.entries(byVendor).forEach(([vendor, orders]) => {
+      const vendorCfg = ORDER_CONFIG.find(g => g.vendor === vendor)
+        || MEDIUM_CONFIG.find(g => g.brand === vendor);
+      const vendorKey = vendor.replace(/[^a-zA-Z0-9一-鿿]/g, '');
+      html += `<div class="card mb-4">
+        <div class="flex items-center justify-between mb-3">
+          <div>
+            <span class="font-semibold text-slate-800">${vendor}</span>
+            ${vendorCfg ? `<span class="text-sm text-slate-500 ml-2">聯絡人：${vendorCfg.contact}${vendorCfg.leadtime ? `　交期：${vendorCfg.leadtime}` : ''}</span>` : ''}
+          </div>
+          <div class="flex items-center gap-2 no-print">
+            <span class="text-xs text-slate-400">${orders.length} 項</span>
+            <button onclick="toggleLinePreview('line-${vendorKey}')"
+              class="text-xs bg-green-500 hover:bg-green-600 text-white rounded-full px-3 py-1 font-medium transition-colors">
+              📱 LINE 預覽
+            </button>
+          </div>
+        </div>
+        <div class="overflow-x-auto">
+        <table class="order-table">
+          <thead>
+            <tr>
+              <th style="width:30px"></th>
+              <th>品項名稱</th>
+              <th style="width:90px">月基準量</th>
+              <th style="width:90px">現有庫存</th>
+              <th style="width:110px">訂購數量</th>
+            </tr>
+          </thead>
+          <tbody>
+            ${orders.map(o => {
+              const rowCls = o.actual !== null && o.target != null && o.actual < o.target ? (o.actual === 0 ? 'row-crit' : 'row-warn') : 'row-ok';
+              const alertIcon = o.actual !== null && o.target != null && o.actual < o.target ? '⚠️' : '';
+              return `<tr class="${rowCls}">
+                <td class="text-center">${alertIcon}</td>
+                <td class="font-medium">${o.name}</td>
+                <td class="text-slate-600">${o.reorderQty != null ? o.reorderQty : '—'}</td>
+                <td>${o.actual !== null ? o.actual : '—'}</td>
+                <td class="font-bold text-primary">${o.orderQty}</td>
+              </tr>`;
+            }).join('')}
+          </tbody>
+        </table>
+        </div>
+        <!-- LINE 預覽區塊 -->
+        <div id="line-${vendorKey}" class="hidden mt-4 no-print">
+          <div class="bg-slate-50 rounded-xl border border-slate-200 p-4">
+            <div class="text-xs font-semibold text-slate-500 mb-2 uppercase tracking-wide">LINE 訊息預覽</div>
+            <textarea readonly
+              class="w-full text-sm font-mono bg-white border border-slate-200 rounded-lg p-3 text-slate-700 resize-none leading-relaxed"
+              rows="${orders.length + 6}"
+              id="line-text-${vendorKey}"
+            >${buildLineText(vendor, vendorCfg, orders, result.date)}</textarea>
+            <div class="flex gap-2 mt-3">
+              <button onclick="copyLineText('line-text-${vendorKey}')"
+                class="btn-secondary text-xs px-4 py-2">📋 複製文字</button>
+              <a href="${buildLineUrl(vendor, vendorCfg, orders, result.date)}" target="_blank"
+                class="btn-primary text-xs px-4 py-2 rounded-[10px] no-underline inline-flex items-center">
+                🟢 開啟 LINE 分享
+              </a>
+            </div>
+            <div class="text-xs text-slate-400 mt-2">手機點「開啟 LINE 分享」會直接帶入文字；電腦版請使用「複製文字」後貼到 LINE。</div>
+          </div>
+        </div>
+      </div>`;
+    });
+
+    document.getElementById('order-result-content').innerHTML = html;
+  }
+
+  function backToOrder() {
+    document.querySelectorAll('.order-input').forEach(el => { el.disabled = false; });
+    document.getElementById('order-input-view').classList.remove('hidden');
+    document.getElementById('order-result-view').classList.add('hidden');
+  }
+
+  function newOrder() {
+    if (!confirm('確定要清空本次訂貨，開始新的訂單？')) return;
+    MEDIUM_CONFIG.forEach(g => g.items.forEach(it => {
+      const el = document.getElementById(`inp-${it.orderId}`);
+      if (el) el.value = '';
+    }));
+    ORDER_CONFIG.forEach(g => g.items.forEach(it => {
+      const el = document.getElementById(`inp-${it.orderId}`);
+      if (el) el.value = '';
+    }));
+    document.getElementById('order-input-view').classList.remove('hidden');
+    document.getElementById('order-result-view').classList.add('hidden');
+    updateFilledCount();
+  }
+
+  // ═══════════════════════════════════════════════════════════════
+  // LINE helpers
+  // ═══════════════════════════════════════════════════════════════
+  function toggleLinePreview(id) {
+    const el = document.getElementById(id);
+    el.classList.toggle('hidden');
+  }
+
+  function buildLineText(vendor, cfg, orders, date) {
+    const contact = cfg ? cfg.contact : '';
+    const cleanName = (name, v) => name
+      .replace(`（${v}）`, '')
+      .replace(new RegExp(`\\s+${v}(?=\\s|$)`), '')
+      .trim();
+    let text = `${date}\n`;
+    text += `【訂貨通知】送子鳥${CLINIC_NAME}\n\n`;
+    if (contact) text += `${contact} 您好\n`;
+    text += `本次想訂購\n\n`;
+    orders.forEach(o => { text += `${cleanName(o.name, o.vendor)} × ${o.orderQty} ${o.unit}\n`; });
+    text += `\n再請確認收到，感謝 🙏`;
+    return text;
+  }
+
+  function buildLineUrl(vendor, cfg, orders, date) {
+    const text = buildLineText(vendor, cfg, orders, date);
+    return `https://line.me/R/msg/text/?${encodeURIComponent(text)}`;
+  }
+
+  function copyLineText(textareaId) {
+    const el = document.getElementById(textareaId);
+    if (!el) return;
+    navigator.clipboard.writeText(el.value).then(() => {
+      const btn = el.closest('.bg-slate-50').querySelector('button');
+      const orig = btn.textContent;
+      btn.textContent = '✅ 已複製！';
+      setTimeout(() => { btn.textContent = orig; }, 2000);
+    }).catch(() => {
+      el.select();
+      document.execCommand('copy');
+    });
+  }
+
+  // ═══════════════════════════════════════════════════════════════
+  // Init
+  // ═══════════════════════════════════════════════════════════════
+  function onReady(fn) {
+    var domOk = document.readyState !== 'loading';
+    var fbOk = !!window.__fbDone;
+    if (domOk && fbOk) { fn(); return; }
+    var cnt = (domOk ? 0 : 1) + (fbOk ? 0 : 1);
+    var tick = function() { if (--cnt <= 0) fn(); };
+    if (!domOk) document.addEventListener('DOMContentLoaded', tick, { once: true });
+    if (!fbOk) window.addEventListener('fb-ready', tick, { once: true });
+  }
+  onReady(async function() {
+    const now = new Date();
+    const el = document.getElementById('today-display');
+    if (el) {
+      el.textContent = `${now.getFullYear()}/${String(now.getMonth()+1).padStart(2,'0')}/${String(now.getDate()).padStart(2,'0')}`;
+    }
+    await buildOrderPage();
+  });
+
+  function openNav() {
+    document.getElementById('nav-drawer').classList.add('open');
+    document.getElementById('nav-overlay').classList.add('open');
+  }
+  function closeNav() {
+    document.getElementById('nav-drawer').classList.remove('open');
+    document.getElementById('nav-overlay').classList.remove('open');
+  }
+  </script>
+</body>
+</html>

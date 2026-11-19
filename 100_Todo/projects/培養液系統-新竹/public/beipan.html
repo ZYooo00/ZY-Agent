@@ -1,0 +1,3769 @@
+﻿<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>培養液管理系統 — 明日備盤</title>
+<link rel="manifest" href="manifest.json">
+<meta name="theme-color" content="#9590D0">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<link rel="stylesheet" href="design.css">
+<script src="https://cdn.tailwindcss.com"></script>
+<script src="tailwind-config.js"></script>
+<link href="https://fonts.googleapis.com/css2?family=Figtree:wght@400;500;600;700&family=Noto+Sans+TC:wght@300;400;500;700&display=swap" rel="stylesheet">
+<script src="design.js" defer></script>
+<!-- Firebase Phase 9b bridge -->
+<script type="module">
+  import { initFirebaseApp, saveBeipanSnapshot, appendKucunLog as fsLog, getJinhuoRecords, saveJinhuoRecord, getLatestBeipan, getBeipanHistory, getLatestGupan,
+           acquireBeipanLock, heartbeatBeipanLock, releaseBeipanLock, subscribeBeipanLock,
+           saveBeipanDraft, getBeipanDraft,
+           getManualKucunLogsAfter, getDishConfig, getReagentFormulaConfig, getStaffConfig, getProductsConfig } from './firebase-service.js?v=21';
+  import { getFirestore, doc, deleteDoc } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
+  import { getApp } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js";
+  try { await initFirebaseApp(); } catch(e) { console.error('[Firebase] 初始化失敗', e); }
+  window._fb = { saveBeipanSnapshot, fsLog, getJinhuoRecords, saveJinhuoRecord, getLatestBeipan, getBeipanHistory, getLatestGupan,
+                 acquireBeipanLock, heartbeatBeipanLock, releaseBeipanLock, subscribeBeipanLock,
+                 saveBeipanDraft, getBeipanDraft,
+                 getManualKucunLogsAfter, getDishConfig, getReagentFormulaConfig, getStaffConfig, getProductsConfig };
+  try {
+    const rows = await getProductsConfig();
+    if (typeof window.resolveProductsFromConfig === 'function') window.resolveProductsFromConfig(rows);
+  } catch (e) { console.warn('[products_config] 讀取失敗，使用內建預設', e); }
+  window.__fbDone = true;
+  window.dispatchEvent(new CustomEvent('fb-ready'));
+
+  // Dev-only: 清除今日備盤（用於測試重置），在 DevTools console 呼叫 devResetBeipan()
+  window.devResetBeipan = async function() {
+    const todayStr = new Date().toISOString().slice(0, 10);
+    localStorage.removeItem('beipan-result');
+    // 草稿（實際備盤輸入值）跟送出快照是兩份不同的東西，之前這裡漏清草稿，
+    // 導致重置後重新整理，舊草稿還是會把「實際備盤」蓋回去
+    if (typeof window.getDraftKey === 'function') localStorage.removeItem(window.getDraftKey());
+    console.log('[devReset] localStorage beipan-result／草稿 已清除');
+    try {
+      const db = getFirestore(getApp());
+      await deleteDoc(doc(db, 'beipan_snapshots', todayStr));
+      console.log(`[devReset] Firestore beipan_snapshots/${todayStr} 已刪除`);
+    } catch(e) {
+      console.warn('[devReset] Firestore 刪除失敗（可能需手動到 Console 刪除）', e);
+    }
+    window._beipanLocked = false;
+    window._beipanSubmitting = false;
+    console.log('[devReset] 完成！請重新整理頁面。');
+    alert('重置完成！請按 F5 重新整理頁面。');
+  };
+
+  // Dev-only: 清除今日備盤產生的 kucun_changelog 條目，在 DevTools console 呼叫 devCleanTodayChangelog()
+  window.devCleanTodayChangelog = async function() {
+    const todayStr = new Date().toISOString().slice(0, 10);
+    // localStorage
+    try {
+      const logs = JSON.parse(localStorage.getItem('kucun-changelog') || '[]');
+      const filtered = logs.filter(l => !(l.ts || '').startsWith(todayStr) || l.source !== 'beipan');
+      localStorage.setItem('kucun-changelog', JSON.stringify(filtered));
+      console.log(`[devClean] localStorage 已移除今日 beipan 條目（剩 ${filtered.length} 筆）`);
+    } catch(e) { console.warn('[devClean] localStorage 失敗', e); }
+    // Firestore
+    try {
+      const { getFirestore, collection, query, where, getDocs, deleteDoc } = await import('https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js');
+      const { getApp } = await import('https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js');
+      const db = getFirestore(getApp());
+      const snap = await getDocs(query(collection(db, 'kucun_changelog'), where('source', '==', 'beipan')));
+      const toDelete = snap.docs.filter(d => (d.data().tsRaw || d.data().ts?.toDate?.()?.toISOString() || '').startsWith(todayStr));
+      await Promise.all(toDelete.map(d => deleteDoc(d.ref)));
+      console.log(`[devClean] Firestore 已刪除 ${toDelete.length} 筆今日 beipan changelog`);
+    } catch(e) { console.warn('[devClean] Firestore 失敗', e); }
+    alert('清除完成！請按 F5 重新整理頁面。');
+  };
+
+  // Dev Panel button handlers
+  window.runDevReset = async function() {
+    if(!confirm('【測試專用】確定要清除今日備盤鎖定並重置快照嗎？')) return;
+    await window.devResetBeipan();
+    location.reload();
+  };
+
+  window.runNuclearWipe = async function() {
+    if(!confirm('💥 終極清理：將清除今日備盤快照、今日 Changelog、所有 localStorage 暫存，並解除鎖定。確定？')) return;
+    await window.devResetBeipan();
+    await window.devCleanTodayChangelog();
+    localStorage.removeItem('test-simulated-date');
+    location.reload();
+  };
+
+  window.dispatchEvent(new CustomEvent('devpanel-ready'));
+</script>
+<style>
+  /* beipan 專屬 */
+  .row-crit  { background:#FFF1F2; }
+  .row-none  { background:#F8FAFC; color:#94A3B8; }
+  .row-diff  { background:#FEF2F2; }
+
+  .cell-h5gt { background:#F5F0FB; }
+  .cell-gxtl { background:#EEF0FB; }
+  .cell-na   { background:#F8FAFC; color:#CBD5E1; }
+
+  input[type=radio] { accent-color:#9590D0; width:16px; height:16px; cursor:pointer; }
+  input[type=number], input[type=text], input[type=date], select { font-family:'Noto Sans TC',sans-serif; }
+
+  .right-col::-webkit-scrollbar { width:4px; }
+  .right-col::-webkit-scrollbar-track { background:transparent; }
+  .right-col::-webkit-scrollbar-thumb { background:#E2E8F0; border-radius:4px; }
+
+  .section-divider { display:flex; align-items:center; gap:12px; }
+  .section-divider::before, .section-divider::after { content:''; flex:1; height:1px; background:#E2E8F0; }
+  .section-label { font-size:11px; font-weight:600; letter-spacing:.08em; text-transform:uppercase; color:#94A3B8; white-space:nowrap; }
+
+
+</style>
+</head>
+
+<body class="bg-slate-50 min-h-screen">
+<script>
+(function(){
+  var h = location.hostname;
+  if(h !== 'stork-embryo-lab.web.app' && h !== 'stork-embryo-lab.firebaseapp.com'){
+    // 時間旅行：在 firebase-service 初始化前 override Date()
+    var _sim = localStorage.getItem('test-simulated-date');
+    if(_sim){
+      var _Orig = Date;
+      window.Date = function(){
+        if(!arguments.length) return new _Orig(_sim + 'T00:00:00+08:00');
+        return new (Function.prototype.bind.apply(_Orig, [null].concat(Array.from(arguments))))();
+      };
+      // Object.assign 無法複製不可枚舉的靜態方法（Date.now/parse/UTC），必須手動補上
+      window.Date.now   = function(){ return _Orig.now(); };
+      window.Date.parse = function(){ return _Orig.parse.apply(_Orig, arguments); };
+      window.Date.UTC   = function(){ return _Orig.UTC.apply(_Orig, arguments); };
+      window.Date.prototype = _Orig.prototype;
+    }
+    // 測試模式提示與開發面板（模擬日期、重置、終極清理）已改由 shared.js
+    // 統一注入至側邊欄 Version 按鈕上方，此處僅保留 Date() 時間旅行覆寫。
+  }
+})();
+</script>
+
+<!-- ════════════════ MOBILE NAV OVERLAY ════════════════ -->
+<div id="nav-overlay" onclick="closeNav()"></div>
+
+<!-- ════════════════ MOBILE NAV DRAWER ════════════════ -->
+<div id="nav-drawer">
+  <div class="flex items-center justify-between mb-4 px-1">
+    <div class="flex items-center gap-2">
+      <img src="icon-192.png" class="w-7 h-7 rounded-lg" alt="logo">
+      <span class="font-heading font-semibold text-slate-800 text-sm">培養液管理系統</span>
+    </div>
+    <button onclick="closeNav()" class="p-1 rounded-lg text-slate-400 hover:text-slate-600 hover:bg-slate-100">
+      <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"/></svg>
+    </button>
+  </div>
+  <div class="sidebar-link" onclick="location.href='gupan.html'">
+    <svg fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 012-2h2a2 2 0 012 2m-6 9l2 2 4-4"/></svg>
+    明日估盤
+  </div>
+  <div class="sidebar-link active">
+    <svg fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19.428 15.428a2 2 0 00-1.022-.547l-2.387-.477a6 6 0 00-3.86.517l-.318.158a6 6 0 01-3.86.517L6.05 15.21a2 2 0 00-1.806.547M8 4h8l-1 1v5.172a2 2 0 00.586 1.414l5 5c1.26 1.26.367 3.414-1.415 3.414H4.828c-1.782 0-2.674-2.154-1.414-3.414l5-5A2 2 0 009 10.172V5L8 4z"/></svg>
+    明日備盤
+  </div>
+  <div class="sidebar-link" onclick="location.href='pandian.html'">
+    <svg fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 012-2h2a2 2 0 012 2M9 12h6m-6 4h6"/></svg>
+    盤點管理
+  </div>
+  <div class="sidebar-link" onclick="location.href='order.html'">
+    <svg fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M3 3h2l.4 2M7 13h10l4-8H5.4M7 13L5.4 5M7 13l-2.293 2.293c-.63.63-.184 1.707.707 1.707H17m0 0a2 2 0 100 4 2 2 0 000-4zm-8 2a2 2 0 11-4 0 2 2 0 014 0z"/></svg>
+    訂貨管理
+  </div>
+  <div class="sidebar-link" onclick="location.href='jinhuo.html'">
+    <svg fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M20 7l-8-4-8 4m16 0l-8 4m8-4v10l-8 4m0-10L4 7m8 4v10M4 7v10l8 4"/></svg>
+    進貨記錄
+  </div>
+  <div class="sidebar-link" onclick="location.href='kucun.html'">
+    <svg fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 19v-6a2 2 0 00-2-2H5a2 2 0 00-2 2v6a2 2 0 002 2h2a2 2 0 002-2zm0 0V9a2 2 0 012-2h2a2 2 0 012 2v10m-6 0a2 2 0 002 2h2a2 2 0 002-2m0 0V5a2 2 0 012-2h2a2 2 0 012 2v14a2 2 0 01-2 2h-2a2 2 0 01-2-2z"/></svg>
+    庫存總覽
+  </div>
+  <div class="mt-auto pt-4 border-t border-slate-100">
+    <div class="sidebar-link" onclick="location.href='admin.html'">
+      <svg fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M10.325 4.317c.426-1.756 2.924-1.756 3.35 0a1.724 1.724 0 002.573 1.066c1.543-.94 3.31.826 2.37 2.37a1.724 1.724 0 001.065 2.572c1.756.426 1.756 2.924 0 3.35a1.724 1.724 0 00-1.066 2.573c.94 1.543-.826 3.31-2.37 2.37a1.724 1.724 0 00-2.572 1.065c-.426 1.756-2.924 1.756-3.35 0a1.724 1.724 0 00-2.573-1.066c-1.543.94-3.31-.826-2.37-2.37a1.724 1.724 0 00-1.065-2.572c-1.756-.426-1.756-2.924 0-3.35a1.724 1.724 0 001.066-2.573c-.94-1.543.826-3.31 2.37-2.37.996.608 2.296.07 2.572-1.065z"/><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 12a3 3 0 11-6 0 3 3 0 016 0z"/></svg>
+      後台設定
+    </div>
+  </div>
+</div>
+
+<!-- ──────────── HEADER ──────────── -->
+<header id="app-header" class="fixed top-0 left-0 right-0 h-14 bg-white border-b border-slate-200 flex items-center justify-between px-4 z-30 shadow-sm">
+  <div class="flex items-center gap-3">
+    <button class="md:hidden w-9 h-9 flex items-center justify-center rounded-lg hover:bg-slate-100 text-slate-500 transition-colors" onclick="openNav()">
+      <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 6h16M4 12h16M4 18h16"/></svg>
+    </button>
+    <img src="icon-192.png" class="w-7 h-7 rounded-lg flex-shrink-0" alt="logo">
+    <span class="font-heading font-semibold text-slate-800 text-base">培養液管理系統</span>
+  </div>
+  <div class="flex items-center gap-3">
+    <span class="text-sm text-slate-500 tabular hidden md:block" id="today-display"></span>
+    <span id="fetch-time-badge" class="hidden items-center gap-1 text-xs text-slate-400 md:flex"></span>
+    <div class="w-8 h-8 rounded-full bg-primary-light flex items-center justify-center text-xs font-bold text-primary-dark">ZY</div>
+  </div>
+</header>
+
+<!-- ──────────── LAYOUT ──────────── -->
+<div class="flex min-h-screen pt-14">
+
+  <!-- SIDEBAR -->
+  <aside class="hidden md:flex fixed left-0 top-14 bottom-0 w-52 flex-col border-r border-slate-200 bg-white z-20 overflow-y-auto px-3 py-4 gap-1">
+    <div class="sidebar-link" onclick="location.href='gupan.html'">
+      <svg fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 012-2h2a2 2 0 012 2m-6 9l2 2 4-4"/></svg>
+      明日估盤
+    </div>
+    <div class="sidebar-link active">
+      <svg fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19.428 15.428a2 2 0 00-1.022-.547l-2.387-.477a6 6 0 00-3.86.517l-.318.158a6 6 0 01-3.86.517L6.05 15.21a2 2 0 00-1.806.547M8 4h8l-1 1v5.172a2 2 0 00.586 1.414l5 5c1.26 1.26.367 3.414-1.415 3.414H4.828c-1.782 0-2.674-2.154-1.414-3.414l5-5A2 2 0 009 10.172V5L8 4z"/></svg>
+      明日備盤
+    </div>
+    <div class="sidebar-link" onclick="location.href='pandian.html'">
+      <svg fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 012-2h2a2 2 0 012 2M9 12h6m-6 4h6"/></svg>
+      盤點管理
+    </div>
+    <div class="sidebar-link" onclick="location.href='order.html'">
+      <svg fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M3 3h2l.4 2M7 13h10l4-8H5.4M7 13L5.4 5M7 13l-2.293 2.293c-.63.63-.184 1.707.707 1.707H17m0 0a2 2 0 100 4 2 2 0 000-4zm-8 2a2 2 0 11-4 0 2 2 0 014 0z"/></svg>
+      訂貨管理
+    </div>
+    <div class="sidebar-link" onclick="location.href='jinhuo.html'">
+      <svg fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M20 7l-8-4-8 4m16 0l-8 4m8-4v10l-8 4m0-10L4 7m8 4v10M4 7v10l8 4"/></svg>
+      進貨記錄
+    </div>
+    <div class="sidebar-link" onclick="location.href='kucun.html'">
+      <svg fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 19v-6a2 2 0 00-2-2H5a2 2 0 00-2 2v6a2 2 0 002 2h2a2 2 0 002-2zm0 0V9a2 2 0 012-2h2a2 2 0 012 2v10m-6 0a2 2 0 002 2h2a2 2 0 002-2m0 0V5a2 2 0 012-2h2a2 2 0 012 2v14a2 2 0 01-2 2h-2a2 2 0 01-2-2z"/></svg>
+      庫存總覽
+    </div>
+    <div class="mt-auto pt-3 border-t border-slate-100">
+      <div class="sidebar-link" onclick="location.href='admin.html'">
+        <svg fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M10.325 4.317c.426-1.756 2.924-1.756 3.35 0a1.724 1.724 0 002.573 1.066c1.543-.94 3.31.826 2.37 2.37a1.724 1.724 0 001.065 2.572c1.756.426 1.756 2.924 0 3.35a1.724 1.724 0 00-1.066 2.573c.94 1.543-.826 3.31-2.37 2.37a1.724 1.724 0 00-2.572 1.065c-.426 1.756-2.924 1.756-3.35 0a1.724 1.724 0 00-2.573-1.066c-1.543.94-3.31-.826-2.37-2.37a1.724 1.724 0 00-1.065-2.572c-1.756-.426-1.756-2.924 0-3.35a1.724 1.724 0 001.066-2.573c-.94-1.543.826-3.31 2.37-2.37.996.608 2.296.07 2.572-1.065z"/><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 12a3 3 0 11-6 0 3 3 0 016 0z"/></svg>
+        後台設定
+      </div>
+    </div>
+  </aside>
+
+  <!-- MAIN -->
+  <main class="flex-1 md:ml-52">
+
+    <!-- ════ STATE B ════ -->
+    <div id="state-b" class="p-6 space-y-5">
+
+      <!-- Title row -->
+      <div class="flex items-start justify-between mb-2">
+        <div>
+          <h1 class="font-heading text-2xl font-bold text-slate-800 flex items-center gap-2">
+            <svg class="w-5 h-5 text-slate-400" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19.428 15.428a2 2 0 00-1.022-.547l-2.387-.477a6 6 0 00-3.86.517l-.318.158a6 6 0 01-3.86.517L6.05 15.21a2 2 0 00-1.806.547M8 4h8l-1 1v5.172a2 2 0 00.586 1.414l5 5c1.26 1.26.367 3.414-1.415 3.414H4.828c-1.782 0-2.674-2.154-1.414-3.414l5-5A2 2 0 009 10.172V5L8 4z"/></svg>
+            明日備盤
+            <span id="tomorrow-date-label" class="text-sm font-normal text-slate-400"></span>
+          </h1>
+          <p class="text-sm text-slate-500 mt-1">核對批號與開瓶用量，確認備盤項目與實際一致</p>
+        </div>
+        <div class="flex items-center gap-2" id="header-action-area">
+          <button id="history-btn-b" onclick="openHistoryModal()" class="flex items-center gap-1.5 text-xs text-slate-500 hover:text-slate-700 border border-slate-200 rounded-lg px-3 py-1.5 transition-colors">
+            <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z"/></svg>歷史備盤
+          </button>
+          <div id="gupan-sync-indicator" class="hidden flex items-center gap-1.5 text-xs text-slate-400">
+            <svg class="w-3 h-3 text-green-400" fill="currentColor" viewBox="0 0 20 20"><path fill-rule="evenodd" d="M16.707 5.293a1 1 0 010 1.414l-8 8a1 1 0 01-1.414 0l-4-4a1 1 0 011.414-1.414L8 12.586l7.293-7.293a1 1 0 011.414 0z" clip-rule="evenodd"/></svg>
+            估盤 <span id="gupan-sync-time">—</span>
+          </div>
+          <div class="flex items-center gap-1.5 text-xs text-slate-400">
+            <svg class="w-3 h-3 text-green-400" fill="currentColor" viewBox="0 0 20 20"><path fill-rule="evenodd" d="M16.707 5.293a1 1 0 010 1.414l-8 8a1 1 0 01-1.414 0l-4-4a1 1 0 011.414-1.414L8 12.586l7.293-7.293a1 1 0 011.414 0z" clip-rule="evenodd"/></svg>
+            <span id="beipan-autosave-label">尚無雲端進度</span>
+          </div>
+          <button onclick="refreshGupanData()" class="flex items-center gap-1 text-xs text-slate-500 hover:text-primary border border-slate-200 hover:border-primary rounded-lg px-2.5 py-1.5 transition-colors" title="重新載入估盤資料">
+            <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15"/></svg>
+            重整估盤
+          </button>
+        </div>
+      </div>
+
+      <!-- 估盤確認 bar（由 gupan-confirmed localStorage 動態填入） -->
+      <div id="gupan-import-banner" class="hidden bg-green-50 border border-green-200 rounded-xl px-5 py-3 flex items-center gap-3 flex-wrap">
+        <svg class="w-5 h-5 text-green-500 flex-shrink-0" fill="currentColor" viewBox="0 0 20 20"><path fill-rule="evenodd" d="M10 18a8 8 0 100-16 8 8 0 000 16zm3.707-9.293a1 1 0 00-1.414-1.414L9 10.586 7.707 9.293a1 1 0 00-1.414 1.414l2 2a1 1 0 001.414 0l4-4z" clip-rule="evenodd"/></svg>
+        <span class="text-sm font-semibold text-green-800">估盤已確認</span>
+        <span class="text-green-300">|</span>
+        <span class="text-sm text-green-700" id="gupan-banner-staff">估盤人：— / —</span>
+        <span class="text-green-300">|</span>
+        <span class="text-sm text-green-600" id="gupan-banner-time">今日 —</span>
+      </div>
+
+      <!-- 估盤資料同步中 -->
+      <div id="gupan-loading-banner" class="hidden bg-slate-50 border border-slate-200 rounded-xl px-5 py-3 flex items-center gap-3 text-sm text-slate-400">
+        <svg class="w-4 h-4 animate-spin flex-shrink-0" fill="none" viewBox="0 0 24 24"><circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"/><path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8v8H4z"/></svg>
+        估盤資料同步中…
+      </div>
+
+      <!-- 備盤人員 -->
+      <div class="bg-white rounded-xl border border-slate-200 px-5 py-3.5 flex items-center gap-4 flex-wrap">
+        <span class="text-sm font-medium text-slate-700">備盤人員</span>
+        <select id="beipan-staff-1" onchange="onStaffSelect()" class="text-sm border border-slate-200 rounded-lg px-3 py-1.5 text-slate-700 bg-secondary focus:outline-none focus:ring-2 focus:ring-primary">
+          <option value="">（選擇備盤人）</option>
+        </select>
+        <select id="beipan-staff-2" class="text-sm border border-slate-200 rounded-lg px-3 py-1.5 text-slate-700 bg-secondary focus:outline-none focus:ring-2 focus:ring-primary">
+          <option value="">（選擇備盤人）</option>
+        </select>
+        <span class="text-xs text-slate-400">兩人皆可操作，任一人可送出</span>
+      </div>
+
+      <!-- 編輯鎖定 Banner（預設隱藏）-->
+      <div id="beipan-lock-banner" class="hidden flex items-center gap-3 bg-amber-50 border border-amber-300 rounded-xl px-4 py-3 text-sm">
+        <svg class="w-4 h-4 text-amber-500 flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 9v2m0 4h.01M10.29 3.86L1.82 18a2 2 0 001.71 3h16.94a2 2 0 001.71-3L13.71 3.86a2 2 0 00-3.42 0z"/></svg>
+        <span id="beipan-lock-msg" class="text-amber-800 font-medium flex-1"></span>
+        <button id="beipan-lock-takeover" onclick="forceBeipanTakeover()" class="hidden text-xs font-semibold text-white bg-amber-500 hover:bg-amber-600 rounded-lg px-3 py-1.5 transition-colors">強制接手</button>
+      </div>
+
+      <!-- 估盤摘要（由 loadGupanData 動態填入，未估盤時隱藏） -->
+      <div id="gupan-summary-bar" class="hidden bg-secondary border border-primary-light rounded-xl px-5 py-3">
+        <div class="flex items-center gap-3 flex-wrap">
+          <span class="text-xs font-heading font-semibold text-primary-dark uppercase tracking-wide whitespace-nowrap">明日估盤摘要</span>
+          <span class="text-slate-300">·</span>
+          <span class="text-sm text-slate-700">OPU <span class="font-bold text-primary-dark tabular" id="sum-opu">0</span> 台</span>
+          <span class="text-slate-300">·</span>
+          <span class="text-sm text-slate-700">TE <span class="font-bold text-primary-dark tabular" id="sum-te">0</span> 台</span>
+          <span class="text-slate-300">·</span>
+          <span class="text-sm text-slate-700">受精 <span class="font-bold text-primary-dark tabular" id="sum-szu">0</span> 台</span>
+          <span class="text-slate-300">·</span>
+          <span class="text-sm text-slate-700">FBT <span class="font-bold text-primary-dark tabular" id="sum-fbt">0</span> 台</span>
+          <span class="text-slate-300">·</span>
+          <span class="text-sm text-slate-700">BT <span class="font-bold text-primary-dark tabular" id="sum-bt">0</span> 台</span>
+          <span class="text-slate-300">·</span>
+          <span class="text-sm text-slate-700">TBx <span class="font-bold text-primary-dark tabular" id="sum-tbx">0</span> 台</span>
+        </div>
+      </div>
+
+      <!-- ── 左右兩欄 ── -->
+      <div class="flex flex-col md:grid md:grid-cols-[minmax(0,430px)_1fr] gap-6">
+
+        <!-- ██ LEFT：盤子計數 ██ -->
+        <div class="space-y-4 min-w-0">
+          <div class="section-divider"><span class="section-label">盤子數量</span><span id="lock-hint-text" class="text-xs text-amber-500 font-medium">⚠ 請先選擇上方備盤人員以解鎖編輯</span></div>
+
+          <!-- 卵子 (GIVF) -->
+          <div class="bg-white rounded-xl border border-slate-200 overflow-hidden">
+            <div class="px-4 py-2.5 bg-slate-50 border-b border-slate-100">
+              <span class="text-xs font-heading font-semibold text-slate-600 uppercase tracking-wide">卵子 (Gx-IVF)</span>
+            </div>
+            <div class="overflow-x-auto">
+            <table class="w-full text-sm min-w-[360px]">
+              <thead class="border-b border-slate-100">
+                <tr class="text-xs text-slate-400">
+                  <th class="py-2 pl-4 text-left font-medium">盤子</th>
+                  <th class="py-2 px-3 text-center font-medium">估盤</th>
+                  <th class="py-2 px-3 pr-4 text-center font-medium">實際備盤</th>
+                </tr>
+              </thead>
+              <tbody id="givf-dish-body" class="divide-y divide-slate-50"></tbody>
+            </table>
+          </div>
+          </div>
+
+          <!-- 胚胎矩陣 H5GT × GxTL -->
+          <div class="bg-white rounded-xl border border-slate-200 overflow-hidden">
+            <div class="px-4 py-2.5 border-b border-slate-100 flex items-center justify-between">
+              <span class="text-xs font-heading font-semibold text-slate-600 uppercase tracking-wide">胚胎 (H5GT × GxTL)</span>
+              <div class="flex items-center gap-2 text-xs">
+                <span class="w-3 h-3 rounded-sm cell-h5gt border border-purple-100 inline-block"></span><span class="text-slate-500">H5GT</span>
+                <span class="w-3 h-3 rounded-sm cell-gxtl border border-blue-100 inline-block ml-1"></span><span class="text-slate-500">GxTL</span>
+              </div>
+            </div>
+            <div class="overflow-x-auto">
+              <table class="w-full text-sm min-w-[320px]">
+                <thead class="border-b border-slate-100">
+                  <tr class="text-xs">
+                    <th class="py-2 pl-4 text-left font-medium text-slate-400 w-28">盤子</th>
+                    <th class="py-2 px-2 text-center font-semibold text-purple-500 cell-h5gt" colspan="2">H5GT</th>
+                    <th class="py-2 px-2 text-center font-semibold text-blue-500 cell-gxtl" colspan="2">GxTL</th>
+                  </tr>
+                  <tr class="text-xs border-b border-slate-100">
+                    <th class="pb-2 pl-4 text-left"></th>
+                    <th class="pb-2 px-2 text-center text-slate-400 font-medium cell-h5gt">估盤</th>
+                    <th class="pb-2 px-2 text-center text-slate-400 font-medium cell-h5gt">實際</th>
+                    <th class="pb-2 px-2 text-center text-slate-400 font-medium cell-gxtl">估盤</th>
+                    <th class="pb-2 px-2 pr-4 text-center text-slate-400 font-medium cell-gxtl">實際</th>
+                  </tr>
+                </thead>
+                <tbody id="matrix-dish-body" class="divide-y divide-slate-50"></tbody>
+              </table>
+            </div>
+          </div>
+
+          <!-- Glue 盤 -->
+          <div class="bg-white rounded-xl border border-slate-200 overflow-hidden">
+            <div class="px-4 py-2.5 bg-slate-50 border-b border-slate-100 flex items-center gap-2">
+              <span class="text-xs font-heading font-semibold text-slate-600 uppercase tracking-wide">Glue 盤</span>
+              <span class="text-xs text-slate-400">BT / FBT 適用</span>
+            </div>
+            <div class="overflow-x-auto">
+            <table class="w-full text-sm min-w-[360px]">
+              <thead class="border-b border-slate-100">
+                <tr class="text-xs text-slate-400">
+                  <th class="py-2 pl-4 text-left font-medium">盤子</th>
+                  <th class="py-2 px-3 text-center font-medium">估盤</th>
+                  <th class="py-2 px-3 pr-4 text-center font-medium">實際備盤</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr class="hover:bg-slate-50 transition-colors" id="glue-row">
+                  <td class="pl-4 py-2.5 text-sm font-medium text-slate-700">Glue</td>
+                  <td class="px-3 py-2.5 text-center text-sm text-slate-500 tabular" id="glue-plan-cell">0</td>
+                  <td class="px-3 pr-4 py-2.5 text-center">
+                    <div>
+                      <input type="number" value="0" min="0" max="99" id="glue-plan-input"
+                        class="w-14 text-center text-sm border border-slate-200 rounded-lg px-1 py-1 tabular focus:outline-none focus:ring-2 focus:ring-primary"
+                        oninput="checkSimpleDiff(this, gluePlan, 'glue-row')">
+                    </div>
+                  </td>
+                </tr>
+              </tbody>
+            </table>
+            <!-- v10：Glue 追加按鈕（備盤鎖定後由 lockStateB 控制顯示） -->
+            <button id="glue-addon-btn"
+              class="hidden mt-2 text-xs px-3 py-1.5 rounded-lg bg-amber-50 border border-amber-200 text-amber-700 hover:bg-amber-100 font-medium transition-colors"
+              onclick="openGlueAddonModal()">
+              ＋ 追加 Glue（下午備盤）
+            </button>
+            </div>
+          </div>
+
+          <div id="bulk-reagent-section" class="space-y-4"></div>
+        </div>
+
+        <!-- ██ RIGHT：試劑批號選擇（動態渲染） ██ -->
+        <div class="space-y-4 min-w-0">
+          <div class="section-divider"><span class="section-label">試劑批號選擇</span></div>
+          <div id="card-givf"></div>
+          <div id="card-aoa-ci"></div>
+          <div id="card-aoa-508"></div>
+          <div id="card-h5gt"></div>
+          <div id="card-gxtl"></div>
+          <div id="card-glue"></div>
+        </div>
+
+      </div><!-- end two-col grid -->
+
+      <!-- 備盤備註 -->
+      <div class="bg-white rounded-xl border border-slate-200 px-5 py-4">
+        <label class="block text-sm font-medium text-slate-700 mb-2">備盤備註（選填）</label>
+        <textarea id="beipan-note-input" rows="2" placeholder="例：OPU 多備 1 盤（醫師臨時加作）；Gx-IVF 53189 瓶底有沉澱，提前開新瓶"
+          class="w-full text-sm border border-slate-200 rounded-xl px-4 py-2.5 resize-none focus:outline-none focus:ring-2 focus:ring-primary placeholder-slate-300"></textarea>
+      </div>
+
+      <!-- Submit -->
+      <div class="flex justify-end gap-3 pt-2 pb-8">
+        <!-- 儲存草稿：功能尚未實作，暫時隱藏避免誤導 -->
+        <!-- <button class="...">儲存草稿</button> -->
+        <button onclick="previewBeipan()" class="px-6 py-2.5 rounded-xl bg-primary hover:bg-primary-dark text-white text-sm font-semibold flex items-center gap-2 transition-colors shadow-sm">
+          備盤完成
+          <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 5l7 7-7 7"/></svg>
+        </button>
+      </div>
+    </div><!-- end state-b -->
+
+  </main>
+</div>
+
+<!-- ════ MODAL：Glue 追加備盤（v10 B+）════ -->
+<div id="glue-addon-overlay"
+  class="hidden fixed inset-0 z-50 flex items-center justify-center bg-black/30 backdrop-blur-sm"
+  onclick="if(event.target===this)closeGlueAddonModal()">
+  <div class="bg-white rounded-2xl shadow-xl w-full max-w-sm mx-4 p-6" onclick="event.stopPropagation()">
+    <h3 class="font-heading text-lg font-bold text-slate-800 mb-1">追加 Glue 備盤</h3>
+    <p class="text-xs text-slate-500 mb-4">僅追加今日備盤中的 Glue 盤數，其他試劑不受影響</p>
+
+    <div class="bg-slate-50 rounded-lg p-3 mb-4 text-sm">
+      <div class="flex justify-between text-slate-600">
+        <span>今日已備 Glue</span>
+        <span id="glue-addon-current" class="font-medium">0 盤</span>
+      </div>
+      <div class="flex justify-between text-slate-600 mt-1">
+        <span>EmbryoGlue 帳面剩餘</span>
+        <span id="glue-addon-remaining" class="font-medium">—</span>
+      </div>
+    </div>
+
+    <label class="block text-sm font-medium text-slate-700 mb-1">追加幾個盤？</label>
+    <input type="number" id="glue-addon-input" min="1" max="20"
+      class="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm focus:ring-2 focus:ring-amber-400 focus:outline-none"
+      placeholder="輸入追加盤數">
+    <p class="text-xs text-slate-400 mt-1 mb-4">每盤消耗 0.9 mL EmbryoGlue</p>
+
+    <!-- 異常路線區域（體積不足或批號過期時展開） -->
+    <div id="glue-addon-extended" class="hidden">
+      <div id="glue-addon-warn"
+        class="mb-3 text-xs text-red-700 bg-red-50 border border-red-200 rounded-lg px-3 py-2">
+      </div>
+
+      <!-- 路線 A：帳實不符 -->
+      <div id="glue-route-a-panel" class="hidden border border-slate-200 rounded-xl p-3 mb-2">
+        <label class="flex items-center gap-2 text-sm font-medium text-slate-700 cursor-pointer">
+          <input type="radio" name="glue-addon-route" value="a" onchange="onGlueRouteChange()">
+          路線 A：帳面有誤（原廠溢裝或前次少扣）
+        </label>
+        <div id="glue-route-a-input" class="hidden mt-2 ml-5">
+          <label class="text-xs text-slate-600">實際剩餘量（mL）</label>
+          <input type="number" id="glue-actual-remaining" min="0" step="0.1"
+            class="w-full border border-slate-300 rounded-lg px-3 py-1.5 text-sm mt-1 focus:ring-2 focus:ring-amber-400 focus:outline-none"
+            placeholder="例如：2.0">
+          <p class="text-xs text-slate-400 mt-1">系統將先寫一筆庫存調整日誌，再扣除追加用量</p>
+        </div>
+      </div>
+
+      <!-- 路線 B：選備用批號 -->
+      <div id="glue-route-b-panel" class="border border-slate-200 rounded-xl p-3 mb-2">
+        <label class="flex items-center gap-2 text-sm font-medium text-slate-700 cursor-pointer">
+          <input type="radio" name="glue-addon-route" value="b" onchange="onGlueRouteChange()">
+          路線 B：開封新瓶（同批或換批）
+        </label>
+        <div id="glue-route-b-select" class="hidden mt-2 ml-5">
+          <label class="text-xs text-slate-600">選擇要開封的批號</label>
+          <select id="glue-backup-batch-select"
+            class="w-full border border-slate-300 rounded-lg px-3 py-1.5 text-sm mt-1 focus:ring-2 focus:ring-amber-400 focus:outline-none">
+            <option value="">— 請選擇 —</option>
+          </select>
+          <p class="text-xs text-slate-400 mt-1">舊瓶殘液保留至明日備盤時處理</p>
+        </div>
+      </div>
+    </div>
+
+    <div class="flex gap-2 mt-3">
+      <button onclick="closeGlueAddonModal()"
+        class="flex-1 py-2 rounded-lg border border-slate-200 text-sm text-slate-600 hover:bg-slate-50">
+        取消
+      </button>
+      <button id="glue-addon-submit-btn" onclick="submitGlueAddon()"
+        class="flex-1 py-2 rounded-lg bg-amber-500 hover:bg-amber-600 text-white text-sm font-medium transition-colors">
+        確認追加
+      </button>
+    </div>
+  </div>
+</div>
+
+<!-- ════ MODAL：確認送出備盤 ════ -->
+<div id="submit-confirm-overlay" class="hidden fixed inset-0 bg-black/40 backdrop-blur-sm z-50 flex items-center justify-center p-4">
+  <div class="bg-white rounded-2xl shadow-xl w-full max-w-sm p-6" onclick="event.stopPropagation()">
+    <div class="flex items-center gap-3 mb-4">
+      <div class="w-10 h-10 rounded-full bg-green-50 flex items-center justify-center flex-shrink-0">
+        <svg class="w-5 h-5 text-green-600" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M5 13l4 4L19 7"/></svg>
+      </div>
+      <div>
+        <h3 class="font-heading font-bold text-slate-800">確認送出備盤</h3>
+        <p class="text-xs text-slate-400 mt-0.5" id="submit-confirm-staff">備盤人員：—</p>
+      </div>
+    </div>
+    <div class="bg-amber-50 border border-amber-200 rounded-xl px-4 py-3 text-xs text-amber-800 mb-5">
+      <strong>送出後今日備盤將鎖定，無法修改。</strong>若實際用量與備盤不符，請送出後至<strong>庫存總覽 → 手動補登</strong>進行修正。
+    </div>
+    <div class="flex gap-3">
+      <button onclick="closeSubmitConfirmModal()" class="flex-1 py-2.5 rounded-xl border border-slate-200 text-sm font-medium text-slate-600 hover:bg-slate-50 transition-colors">返回修改</button>
+      <button onclick="closeSubmitConfirmModal();submitBeipan()" class="flex-1 py-2.5 rounded-xl bg-green-600 hover:bg-green-700 text-white text-sm font-semibold transition-colors shadow-sm">確認送出</button>
+    </div>
+  </div>
+</div>
+
+<!-- ════ MODAL：登記新開瓶 ════ -->
+<div id="modal-overlay" class="hidden fixed inset-0 bg-black/40 backdrop-blur-sm z-50 flex items-center justify-center p-4" onclick="closeModal()">
+  <div class="bg-white rounded-2xl shadow-xl w-full max-w-md p-6" onclick="event.stopPropagation()">
+    <div class="flex items-center justify-between mb-5">
+      <div>
+        <h3 class="font-heading text-lg font-bold text-slate-800">登記新開瓶</h3>
+        <p class="text-sm text-primary font-semibold mt-0.5" id="modal-reagent">Gx-IVF</p>
+      </div>
+      <button onclick="closeModal()" class="w-8 h-8 rounded-full hover:bg-slate-100 flex items-center justify-center transition-colors">
+        <svg class="w-4 h-4 text-slate-500" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"/></svg>
+      </button>
+    </div>
+    <div class="space-y-4">
+      <div>
+        <label class="block text-sm font-medium text-slate-700 mb-1.5">廠商批號 <span class="text-red-500">*</span></label>
+        <select id="modal-lot-select" onchange="onLotChange()"
+          class="w-full text-sm border border-slate-200 rounded-xl px-4 py-2.5 focus:outline-none focus:ring-2 focus:ring-primary font-mono bg-white">
+        </select>
+        <div id="modal-new-lot-wrap" class="hidden mt-2">
+          <input type="text" id="modal-new-lot-input" placeholder="輸入新批號" class="w-full text-sm border border-slate-200 rounded-xl px-4 py-2.5 focus:outline-none focus:ring-2 focus:ring-primary font-mono">
+        </div>
+      </div>
+      <div>
+        <label class="block text-sm font-medium text-slate-700 mb-1.5">批號效期 <span class="text-red-500">*</span></label>
+        <input type="date" id="modal-expiry-date" class="w-full text-sm border border-slate-200 rounded-xl px-4 py-2.5 bg-slate-50 focus:outline-none focus:ring-2 focus:ring-primary">
+        <p class="text-xs text-slate-400 mt-1">選擇現有批號時自動帶入，新批號請手動填寫</p>
+      </div>
+      <div>
+        <label class="block text-sm font-medium text-slate-700 mb-1.5">開封日期</label>
+        <input type="date" id="modal-open-date" class="w-full text-sm border border-slate-200 rounded-xl px-4 py-2.5 bg-slate-50 focus:outline-none focus:ring-2 focus:ring-primary">
+        <p class="text-xs text-slate-400 mt-1">預設今日，開封後效期計時開始</p>
+      </div>
+    </div>
+    <div class="flex gap-3 mt-6">
+      <button onclick="closeModal()" class="flex-1 py-2.5 rounded-xl border border-slate-200 text-sm font-medium text-slate-600 hover:bg-slate-50 transition-colors">取消</button>
+      <button onclick="confirmOpenBottle()" class="flex-1 py-2.5 rounded-xl bg-primary hover:bg-primary-dark text-white text-sm font-semibold transition-colors shadow-sm">確認登記</button>
+    </div>
+  </div>
+</div>
+
+<!-- ════ MODAL：歷史備盤快照 ════ -->
+<div id="history-modal" class="hidden fixed inset-0 bg-black/40 backdrop-blur-sm z-50 flex items-center justify-center p-4" onclick="closeHistoryModal()">
+  <div class="bg-white rounded-2xl shadow-xl w-full max-w-2xl max-h-[85vh] flex flex-col" onclick="event.stopPropagation()">
+    <div class="flex items-center justify-between p-5 border-b border-slate-100">
+      <h3 class="font-heading text-lg font-bold text-slate-800">歷史備盤紀錄</h3>
+      <button onclick="closeHistoryModal()" class="w-8 h-8 rounded-full hover:bg-slate-100 flex items-center justify-center transition-colors">
+        <svg class="w-4 h-4 text-slate-500" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"/></svg>
+      </button>
+    </div>
+    <div id="history-modal-list" class="overflow-y-auto p-5 flex-1">
+      <p class="text-slate-400 text-sm text-center py-6">載入中…</p>
+    </div>
+  </div>
+</div>
+
+<script src="shared.js?v=24"></script>
+<script>
+// ── 填充備盤人員選單（先用 shared.js 內建預設立即渲染，Firebase ready 後嘗試改用 staff_config）──
+let EFFECTIVE_STAFF_LIST = (typeof STAFF_LIST !== 'undefined' ? STAFF_LIST : []);
+function renderStaffOptions() {
+  const opts = EFFECTIVE_STAFF_LIST.map(n => `<option>${n}</option>`).join('');
+  ['beipan-staff-1','beipan-staff-2'].forEach(id => {
+    const el = document.getElementById(id);
+    if (el) {
+      const prev = el.value;
+      el.innerHTML = '<option value="">（選擇備盤人）</option>' + opts;
+      if (prev && EFFECTIVE_STAFF_LIST.includes(prev)) el.value = prev;
+    }
+  });
+}
+renderStaffOptions();
+
+async function resolveStaffList() {
+  try {
+    const rows = await window._fb?.getStaffConfig?.();
+    if (!rows || !rows.length) return;
+    EFFECTIVE_STAFF_LIST = rows.filter(r => r.active !== false)
+      .sort((a, b) => (a.sortOrder ?? 0) - (b.sortOrder ?? 0))
+      .map(r => r.name);
+    renderStaffOptions();
+  } catch (e) {
+    console.warn('[resolveStaffList] 讀取 staff_config 失敗，使用程式內建預設', e);
+  }
+}
+
+// ── State switching ──
+function previewBeipan() {
+  const s1 = document.getElementById('beipan-staff-1')?.value || '';
+  const s2 = document.getElementById('beipan-staff-2')?.value || '';
+  if (!s1 || !s2) {
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+    showToast('請選擇兩位備盤人員', 'warn');
+    return;
+  }
+
+  // ── 批號必填驗證：需用量 > 0 且有可選批號時，必須選擇批號 ──
+  for (const cfg of [...reagentConfig, gm508Config]) {
+    if ((cfg.needed || 0) <= 0) continue;
+    const hasValidBatch = (cfg.batches || []).some(b => {
+      if (b.blocked) return false;
+      const s = calcBadge(b, cfg.needed).status;
+      return s !== 'expired' && s !== 'open_expired';
+    });
+    if (!hasValidBatch) continue;  // 沒有可選批號（無進貨資料），跳過
+    const selectedLot = document.querySelector(`input[name="r-${cfg.id}"]:checked`)?.value;
+    if (!selectedLot) {
+      showToast(`請為「${cfg.name}」選擇批號`, 'warn');
+      const cardEl = document.getElementById('card-' + cfg.id);
+      if (cardEl) {
+        cardEl.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        cardEl.classList.add('ring-2', 'ring-red-400', 'ring-offset-1');
+        setTimeout(() => cardEl.classList.remove('ring-2', 'ring-red-400', 'ring-offset-1'), 2500);
+      }
+      return;
+    }
+  }
+
+  // ── 批號精準驗證：針對使用者選取的批號，而非加總全部批次的總庫存 ──
+  const unopenedLots = [];
+
+  for (const cfg of [...reagentConfig, gm508Config]) {
+    const needed = parseFloat(cfg.needed) || 0;
+    if (needed <= 0) continue;
+
+    const selectedLot = document.querySelector(`input[name="r-${cfg.id}"]:checked`)?.value;
+    if (!selectedLot) continue;
+
+    const batch = cfg.batches.find(b => b.lot === selectedLot);
+    if (!batch) continue;
+
+    const rem = batch.remaining || 0;
+
+    // 硬阻擋：選了完全未開封的批號（remaining=0 且無開封日），必須先登記新開瓶
+    if (rem === 0 && !batch.openDate) {
+      unopenedLots.push(`【${cfg.name}】批號 ${batch.lot}`);
+    }
+  }
+
+  // 攔截 0：混批第一批取用量超出帳面剩餘 → 硬阻擋（應先修改剩餘量）
+  for (const cfg of [...reagentConfig, gm508Config]) {
+    const panel = document.getElementById(cfg.id + '-second');
+    if (!panel || panel.classList.contains('hidden')) continue;
+    const fv = parseFloat(document.getElementById(cfg.id + '-first-vol')?.value);
+    if (isNaN(fv) || fv <= 0) continue;
+    const selLot = document.querySelector(`input[name="r-${cfg.id}"]:checked`)?.value;
+    const b = cfg.batches.find(x => x.lot === selLot);
+    if (b && fv > (b.remaining || 0)) {
+      showToast(`「${cfg.name}」第一批取用量 (${fv}mL) 超出帳面剩餘 (${b.remaining||0}mL)，如實際殘液較多請先使用「✏️ 修改剩餘量」更新帳面`, 'warn', 7000);
+      return;
+    }
+  }
+
+  // 攔截 1：有未開封批號 → 強制阻擋
+  if (unopenedLots.length > 0) {
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+    showToast(`⚠️ 以下批號尚未開封，請先點擊「登記新開瓶」：\n${unopenedLots.join('\n')}`, 'warn', 6000);
+    return;
+  }
+
+  // v9b 攔截 2a：混批面板開啟時，嚴格驗證 firstVol 輸入（防空白、防負數、防超扣）
+  for (const cfg of [...reagentConfig, gm508Config]) {
+    const secondPanel = document.getElementById(cfg.id + '-second');
+    if (!secondPanel || secondPanel.classList.contains('hidden')) continue;
+    const firstVolInput = document.getElementById(cfg.id + '-first-vol')?.value ?? '';
+    const secondLotId   = document.getElementById(cfg.id + '-second-lot')?.value ?? '';
+    if (firstVolInput === '') {
+      showToast(`【${cfg.name}】已開啟混批，請輸入第一批取用量`, 'warn'); return;
+    }
+    if (!secondLotId) {
+      showToast(`【${cfg.name}】已開啟混批，請選擇第二批號`, 'warn'); return;
+    }
+    const fvRaw = parseFloat(firstVolInput);
+    if (fvRaw < 0) {
+      showToast(`【${cfg.name}】第一批取用量不可為負數`, 'warn'); return;
+    }
+    const _selLot   = document.querySelector(`input[name="r-${cfg.id}"]:checked`)?.value;
+    const _selBatch = _selLot ? cfg.batches.find(b => b.lot === _selLot) : null;
+    if (_selBatch && fvRaw > (_selBatch.remaining || 0)) {
+      showToast(`【${cfg.name}】第一批取用量 ${fvRaw}mL 不得大於帳面剩餘量 ${(_selBatch.remaining||0)}mL`, 'warn'); return;
+    }
+    const _cfgNeeded = parseFloat(cfg.needed) || 0;
+    if (fvRaw > _cfgNeeded && _cfgNeeded > 0) {
+      showToast(`【${cfg.name}】第一批取用量 ${fvRaw}mL 不得大於今日需用量 ${_cfgNeeded}mL`, 'warn'); return;
+    }
+  }
+
+  // 攔截 2（新版）：帳面量不足 → 紅色硬阻擋，不允許強制送出
+  const hardBlockLots = [];
+  for (const cfg of [...reagentConfig, gm508Config]) {
+    const needed = parseFloat(cfg.needed) || 0;
+    if (needed <= 0) continue;
+    const selectedLot = document.querySelector(`input[name="r-${cfg.id}"]:checked`)?.value;
+    if (!selectedLot) continue;
+    const batch = cfg.batches.find(b => b.lot === selectedLot);
+    if (!batch) continue;
+    const rem = batch.remaining || 0;
+    if (rem >= needed) continue;
+
+    // 若混批面板已開啟，計算第一批 + 第二批合計可用量
+    const secondPanel = document.getElementById(cfg.id + '-second');
+    const mixOpen = secondPanel && !secondPanel.classList.contains('hidden');
+    if (mixOpen) {
+      const fvRaw = parseFloat(document.getElementById(cfg.id + '-first-vol')?.value);
+      const firstVol = (!isNaN(fvRaw) && fvRaw >= 0) ? fvRaw : rem; // 未填預設抽完第一批
+      const secondLotId = document.getElementById(cfg.id + '-second-lot')?.value;
+      const secondBatch = secondLotId ? cfg.batches.find(b => b.lot === secondLotId) : null;
+      const secondRem = secondBatch ? (secondBatch.remaining || 0) : 0;
+      const totalVol = parseFloat((firstVol + secondRem).toFixed(1));
+      if (totalVol >= needed) continue; // 混批合計足夠，放行
+    }
+    hardBlockLots.push(`【${cfg.name}】帳面剩餘 ${rem.toFixed(1)} mL，今日需用 ${needed.toFixed(1)} mL`);
+  }
+  if (hardBlockLots.length > 0) {
+    showToast(
+      `體積不足，無法送出：\n${hardBlockLots.join('\n')}\n請先「修改剩餘量」確認實際量，或登記新開瓶補充`,
+      'warn', 8000
+    );
+    return;
+  }
+
+  const staffStr = [s1, s2].filter(Boolean).join(' · ') || '—';
+  isStockChangedSinceLoad().then(changed => {
+    if (changed) {
+      showToast('⚠️ 開啟備盤頁後，有人修改了庫存（入庫或手動校正）。\n請重新整理頁面（已填內容會自動保留），確認數量後再送出', 'warn', 8000);
+      return;
+    }
+    openSubmitConfirmModal(staffStr);
+  });
+}
+
+// ── 歷史備盤 Modal ──
+function closeHistoryModal() {
+  document.getElementById('history-modal')?.classList.add('hidden');
+}
+
+async function openHistoryModal() {
+  const modal = document.getElementById('history-modal');
+  const listEl = document.getElementById('history-modal-list');
+  if (!modal) return;
+  if (listEl) listEl.innerHTML = '<p class="text-slate-400 text-sm text-center py-6">載入中…</p>';
+  modal.classList.remove('hidden');
+
+  let history = [];
+  try { history = await window._fb.getBeipanHistory(8); } catch(e) {}
+  if (!history.length) {
+    const local = JSON.parse(localStorage.getItem('beipan-result') || 'null');
+    if (local) history = [local];
+  }
+
+  const startIdx = (window._beipanLocked && history.length > 1) ? 1 : 0;
+  const list = history.slice(startIdx, startIdx + 7);
+
+  if (!list.length) {
+    if (listEl) listEl.innerHTML = '<p class="text-slate-400 text-sm text-center py-6">尚無歷史紀錄</p>';
+    return;
+  }
+
+  if (listEl) listEl.innerHTML = list.map(snap => {
+    // ── 批號區塊 ──
+    const batchMap = {};
+    (snap.batches || []).forEach(b => {
+      if (!batchMap[b.reagentId]) batchMap[b.reagentId] = { name: b.reagentName, lots: [] };
+      const isVisible = b.isUserSelected !== false || b.usedQty > 0 || b.bottlesOpened > 0;
+      if (isVisible && b.selectedLot && b.selectedLot !== 'null' && !batchMap[b.reagentId].lots.includes(b.selectedLot))
+        batchMap[b.reagentId].lots.push(b.selectedLot);
+    });
+    const batchRows = Object.values(batchMap).map(g => {
+      const lotText = g.lots.join(' + ') || '—';
+      return `<tr>
+        <td class="py-1 pr-3 text-xs text-slate-500 whitespace-nowrap">${g.name}</td>
+        <td class="py-1 font-mono text-xs font-semibold text-slate-800">${lotText}</td>
+      </tr>`;
+    }).join('');
+
+    // ── GIVF 盤數區塊（使用 givfDishes 取標籤）──
+    const givfIdx = resolveGivfIndexes(snap.givfKeys, (snap.givf || []).length);
+    const givfRows = (snap.givf || []).map((d, i) => {
+      const dish  = givfDishes[givfIdx[i]];
+      const label = dish?.name || `列${i+1}`;
+      const unit  = dish?.unit === 'mL' ? ' mL' : '';
+      const val   = d.plan ?? '—';
+      return `<tr>
+        <td class="py-0.5 pr-3 text-xs text-slate-500">${label}</td>
+        <td class="py-0.5 text-xs font-semibold text-slate-800 tabular text-right">${val}${unit}</td>
+      </tr>`;
+    }).join('');
+
+    // ── Matrix 盤數區塊 ──
+    const matrixRows = (snap.matrix || []).map((d, i) => {
+      const label = matrixDishes[i]?.name || `列${i+1}`;
+      const isMl  = matrixDishes[i]?.isMl;
+      const fmtVal = v => v === null || v === undefined ? '—' : (isMl ? parseFloat(v).toFixed(1) : v);
+      return `<tr>
+        <td class="py-0.5 pr-3 text-xs text-slate-500">${label}</td>
+        <td class="py-0.5 text-xs font-semibold text-purple-700 tabular text-right w-10">${fmtVal(d.h5gt)}</td>
+        <td class="py-0.5 text-xs font-semibold text-blue-700 tabular text-right w-10">${fmtVal(d.gxtl)}</td>
+      </tr>`;
+    }).join('');
+
+    const glueVal = snap.glue != null ? `EmbryoGlue：${snap.glue} 瓶` : '';
+
+    return `<div class="border border-slate-200 rounded-xl p-4 mb-4 last:mb-0">
+      <!-- 日期 + 備盤人 -->
+      <div class="flex items-center justify-between mb-3 pb-2.5 border-b border-slate-100">
+        <span class="text-sm font-bold text-slate-800">${snap.date || '—'}</span>
+        <span class="text-xs text-slate-400">備盤人：${snap.operator || '—'}</span>
+      </div>
+      <div class="flex gap-4">
+        <!-- 左：盤子數量 -->
+        <div class="flex-1 min-w-0">
+          <div class="text-[10px] font-semibold text-slate-400 uppercase tracking-wider mb-1">卵子 (Gx-IVF)</div>
+          <table class="w-full"><tbody>${givfRows || '<tr><td class="text-xs text-slate-300 py-1">無資料</td></tr>'}</tbody></table>
+          <div class="mt-2 pt-2 border-t border-slate-100">
+            <div class="text-[10px] font-semibold text-slate-400 uppercase tracking-wider mb-1">胚胎 (H5GT × GxTL)</div>
+            <table class="w-full">
+              <thead><tr>
+                <th class="text-left text-[10px] text-slate-400 font-normal pb-0.5"></th>
+                <th class="text-right text-[10px] text-purple-400 font-semibold pb-0.5 w-10">H5GT</th>
+                <th class="text-right text-[10px] text-blue-400 font-semibold pb-0.5 w-10">GxTL</th>
+              </tr></thead>
+              <tbody>${matrixRows || '<tr><td colspan="3" class="text-xs text-slate-300 py-1">無資料</td></tr>'}</tbody>
+            </table>
+            ${glueVal ? `<div class="text-xs text-slate-500 mt-1.5">${glueVal}</div>` : ''}
+          </div>
+        </div>
+        <!-- 右：試劑批號 -->
+        <div class="w-48 flex-shrink-0 border-l border-slate-100 pl-4">
+          <div class="text-[10px] font-semibold text-slate-400 uppercase tracking-wider mb-1">試劑批號</div>
+          <table class="w-full"><tbody>${batchRows || '<tr><td class="text-xs text-slate-300 py-1">無資料</td></tr>'}</tbody></table>
+        </div>
+      </div>
+    </div>`;
+  }).join('');
+}
+
+// ── 唯讀版 State B（備盤送出後鎖定） ──
+async function lockStateB(snapshot) {
+  window._beipanLocked = true;  // 必須在任何重繪（recalcAllNeeded）之前設定，否則按鈕會被重繪出來
+  // 鎖定時清除草稿（不論是自己送出還是被他人強制鎖定）
+  localStorage.removeItem(getDraftKey());
+  // 同步清雲端草稿，避免殘留到明天；不 await，備盤送出主流程不因此被卡住
+  window._fb?.saveBeipanDraft?.(getDraftDateStr(), { _cleared: true })
+    .catch(e => console.warn('[beipan] 清除雲端草稿失敗', e));
+
+  // 1. 還原 givf 盤數
+  if (snapshot.givf) {
+    const givfIdx = resolveGivfIndexes(snapshot.givfKeys, snapshot.givf.length);
+    snapshot.givf.forEach((d, i) => { if (givfDishes[givfIdx[i]]) givfDishes[givfIdx[i]].plan = d.plan; });
+    const tbody = document.getElementById('givf-dish-body');
+    if (tbody) tbody.innerHTML = '';
+    buildGivfTable();
+  }
+  // 2. 還原 matrix 盤數
+  if (snapshot.matrix) {
+    snapshot.matrix.forEach((d, i) => {
+      if (!matrixDishes[i]) return;
+      if (d.h5gt !== null) matrixDishes[i].h5gt = d.h5gt;
+      if (d.gxtl !== null) matrixDishes[i].gxtl = d.gxtl;
+    });
+    const tbody = document.getElementById('matrix-dish-body');
+    if (tbody) tbody.innerHTML = '';
+    buildMatrixTable();
+  }
+  // 3. 還原 glue
+  if (snapshot.glue != null) {
+    gluePlan = snapshot.glue;
+    const cell = document.getElementById('glue-plan-cell');
+    const inp  = document.getElementById('glue-plan-input');
+    if (cell) cell.textContent = gluePlan;
+    if (inp)  inp.value = gluePlan;
+  }
+  // 3b. 還原 Oil / HEPES 實際開封數（Fix B）
+  if (snapshot.bulk) {
+    Object.entries(snapshot.bulk).forEach(([id, val]) => {
+      const inp = document.getElementById('bulk-small-' + id);
+      if (inp) inp.value = val;
+    });
+  }
+  recalcAllNeeded();
+
+  // 4. 還原批號 radio 選取（first-wins：每個 reagentId 只設一次，避免 last-write 跳到錯誤批號）
+  if (snapshot.batches) {
+    const _radioSet = new Set();
+    snapshot.batches.forEach(b => {
+      if (_radioSet.has(b.reagentId)) return;
+      const radio = document.querySelector(`input[name="r-${b.reagentId}"][value="${b.selectedLot}"]`);
+      if (radio) { radio.checked = true; _radioSet.add(b.reagentId); }
+    });
+  }
+
+  // 5. 插入鎖定 Banner（只插一次）
+  if (!document.getElementById('state-b-locked-banner')) {
+    const titleRow = document.querySelector('#state-b .flex.items-start.justify-between');
+    // 綠色完成徽章
+    const banner = document.createElement('div');
+    banner.id = 'state-b-locked-banner';
+    banner.className = 'flex items-center gap-2 bg-green-50 border border-green-200 rounded-xl px-4 py-3';
+    banner.innerHTML = `<svg class="w-4 h-4 text-green-500 flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z"/></svg>
+      <span class="text-sm font-semibold text-green-700">今日備盤已完成並鎖定</span>
+      <span class="text-green-300 mx-1">·</span>
+      <span class="text-sm text-green-600">備盤人：${snapshot.operator || '—'}</span>`;
+    // 橘色警示區塊
+    const warning = document.createElement('div');
+    warning.className = 'flex items-start gap-2 text-xs text-amber-700 bg-amber-50 border border-amber-200 rounded-lg px-4 py-3';
+    warning.innerHTML = `<svg class="w-3.5 h-3.5 flex-shrink-0 mt-0.5 text-amber-500" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M13 16h-1v-4h-1m1-4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z"/></svg>
+      <span>備盤已鎖定，無法重新填寫。若實際用量與備盤不符，請至 <strong>庫存總覽 → 手動補登</strong> 修正。</span>`;
+    if (titleRow) {
+      titleRow.after(warning);
+      titleRow.after(banner);
+    }
+  }
+
+  // 6. 歷史備盤按鈕（插入 header-action-area）
+  if (!document.getElementById('history-btn-b')) {
+    const headerArea = document.getElementById('header-action-area');
+    if (headerArea) {
+      const histBtn = document.createElement('button');
+      histBtn.id = 'history-btn-b';
+      histBtn.setAttribute('onclick', 'openHistoryModal()');
+      histBtn.className = 'flex items-center gap-1.5 text-xs text-slate-500 hover:text-slate-700 border border-slate-200 rounded-lg px-3 py-1.5 transition-colors';
+      histBtn.innerHTML = `<svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z"/></svg>歷史備盤`;
+      headerArea.prepend(histBtn);
+    }
+  }
+
+  // 7. 禁用所有 input / select / textarea
+  document.querySelectorAll('#state-b input, #state-b select, #state-b textarea').forEach(el => {
+    el.disabled = true;
+  });
+
+  // 8. 隱藏操作性按鈕
+  ['previewBeipan','openModal','toggleSecondBatch','onFirstVolInput','toggleExhausted','modifyRemaining','replaceExpiredBottle','refreshGupanData'].forEach(fn => {
+    document.querySelectorAll(`#state-b button[onclick*="${fn}"]`).forEach(b => b.classList.add('hidden'));
+  });
+  // 隱藏底部送出區
+  const submitArea = document.querySelector('#state-b .flex.justify-end.gap-3');
+  if (submitArea) submitArea.classList.add('hidden');
+
+  switchState('b');
+
+  // v10：存快照供追加使用（覆蓋兩條路徑：送出 + F5 重載）
+  window._lastBeipanPayload = JSON.parse(JSON.stringify(snapshot));
+  // v10：顯示 Glue 追加按鈕，還原已追加次數
+  const _glueAddonBtn = document.getElementById('glue-addon-btn');
+  if (_glueAddonBtn) {
+    const _addonCount = snapshot._glueAddonCount || 0;
+    _glueAddonBtn.classList.remove('hidden');
+    _glueAddonBtn.disabled = false; // setBeipanFormDisabled(true) 會把所有 button disabled，這裡補回來
+    _glueAddonBtn.textContent = _addonCount > 0
+      ? `＋ 追加 Glue（下午備盤）〔已追加 ${_addonCount} 次〕`
+      : '＋ 追加 Glue（下午備盤）';
+  }
+}
+
+// 現在只會被呼叫 'b'（State A/C 已確認為死碼並移除，State B 身兼編輯與鎖定唯讀兩種模式）
+function switchState(s) {
+  document.getElementById('state-'+s)?.classList.remove('hidden');
+}
+
+// ── 修改剩餘量（整合殘液校正 + 標記空瓶）──
+function modifyRemaining(cardId, lot) {
+  const cfg = (cardId === 'aoa-508') ? gm508Config : reagentConfig.find(c => c.id === cardId);
+  if (!cfg) return;
+  const batch = cfg.batches.find(b => b.lot === lot);
+  if (!batch) return;
+
+  const input = prompt(`【修改剩餘量】${cfg.name}  批號 ${lot}\n請輸入實際剩餘量（mL），輸入 0 表示已空瓶：`, batch.remaining.toFixed(1));
+  if (input === null) return;
+
+  const newVal = parseFloat(parseFloat(input).toFixed(1));
+  if (isNaN(newVal) || newVal < 0) { showToast('請輸入有效數字', 'warn'); return; }
+
+  if (newVal === 0) {
+    // 輸入 0 = 標記空瓶（markedExhausted 流程）
+    if (!batch.markedExhausted) {
+      batch._exhaustedVol   = batch.remaining;
+      batch.markedExhausted = true;
+      batch.remaining       = 0;
+      // 清空混批第一批取用量輸入，避免從空瓶抽水
+      const firstVolInput = document.getElementById(cardId + '-first-vol');
+      if (firstVolInput && parseFloat(firstVolInput.value) > 0) {
+        firstVolInput.value = '';
+        onFirstVolInput(cardId);
+      }
+      // 視覺解綁：disabled radio 不會自動清除勾勾，需程式碼主動解綁
+      const currentChecked = document.querySelector(`input[name="r-${cardId}"]:checked`);
+      if (currentChecked && currentChecked.value === lot) {
+        currentChecked.checked = false;
+        onBatchSelect(cardId, 'none');
+      }
+    }
+    showToast('已標記為空瓶（備盤送出時生效）');
+  } else {
+    // 輸入 > 0 = 殘液校正
+    if (batch._calibratedFrom === undefined) batch._calibratedFrom = batch.remaining;
+    batch.remaining = newVal;
+    showToast(`殘液暫存校正：${newVal.toFixed(1)} mL（備盤送出時生效）`);
+  }
+
+  const savedState = getCardState(cardId);
+  if (cardId === 'aoa-508') {
+    const el = document.getElementById('card-aoa-508');
+    if (el) el.innerHTML = buildGM508HTML(savedState);
+  } else {
+    const el = document.getElementById('card-' + cardId);
+    if (el) el.innerHTML = buildBatchCardHTML(cfg, savedState);
+  }
+  scheduleDraftSave();
+}
+
+function openSubmitConfirmModal(staffStr) {
+  const el = document.getElementById('submit-confirm-staff');
+  if (el) el.textContent = `備盤人員：${staffStr || '—'}`;
+  document.getElementById('submit-confirm-overlay')?.classList.remove('hidden');
+}
+
+function closeSubmitConfirmModal() {
+  document.getElementById('submit-confirm-overlay')?.classList.add('hidden');
+}
+
+// ── Date utilities ──
+const TODAY = new Date(); TODAY.setHours(0, 0, 0, 0);
+
+function daysUntilExpiry(isoStr) {
+  if (!isoStr) return null;
+  const [y, m, d] = isoStr.split('-').map(Number);
+  return Math.floor((new Date(y, m - 1, d) - TODAY) / 86400000);
+}
+
+function fmtDate(isoStr) {
+  if (!isoStr) return '—';
+  const d = new Date(isoStr);
+  return String(d.getMonth()+1).padStart(2,'0') + '/' + String(d.getDate()).padStart(2,'0');
+}
+
+// ── Batch status calculation ──
+// 可用量 = 已開封剩餘 + 未開封瓶數 × 單瓶容量
+// 充足：開封瓶已夠 / 需開新瓶：總量夠但開封瓶不夠 / 批號不足：總量也不夠
+function effectiveExpiry(b) {
+  // 開封瓶已不存在（remaining=0）時，只看廠商效期，讓未開封瓶得以解鎖
+  const hasOpenBottle = (b.remaining || 0) > 0;
+  const dates = [];
+  if (b.expiry) dates.push(b.expiry);
+  if (hasOpenBottle && b.openExpiry) dates.push(b.openExpiry);
+  if (!dates.length) return null;
+  return dates.reduce((min, d) => d < min ? d : min);
+}
+
+function calcBadge(b, needed) {
+  if (b.blocked) return { status:'blocked', cls:'badge-none', text:'❌ 已過期' };
+
+  const hasOpen = (b.remaining || 0) > 0;
+
+  // open_expired: 開封瓶逾期，但廠商效期未到（有/無備用瓶皆適用）
+  if (hasOpen && b.openExpiry && daysUntilExpiry(b.openExpiry) < 0 &&
+      b.expiry && daysUntilExpiry(b.expiry) > 0) {
+    return { status:'open_expired', cls:'badge-crit', text:'🔴 開封逾期' };
+  }
+
+  // 廠商效期：今天 ≥ 效期日 → 封鎖（備盤後明天才使用，當天效期已不夠）
+  const mfgDays = b.expiry ? daysUntilExpiry(b.expiry) : null;
+  if (mfgDays !== null && mfgDays <= 0) {
+    return { status:'expired', cls:'badge-none', text:'❌ 已過期' };
+  }
+
+  // 開封效期：今天 > openExpiry → 封鎖；今天 = openExpiry → 仍可備（當天使用）
+  if (hasOpen && b.openExpiry) {
+    const openDays = daysUntilExpiry(b.openExpiry);
+    if (openDays !== null && openDays < 0) {
+      return { status:'expired', cls:'badge-none', text:'❌ 已過期' };
+    }
+  }
+
+  const days = daysUntilExpiry(effectiveExpiry(b));
+  if (days !== null) {
+    if (days < 0)   return { status:'expired',    cls:'badge-none', text:'❌ 已過期' };
+    if (days === 0) return { status:'expire1',    cls:'badge-warn', text:'🟠 今日到期（明起停用）' };
+    if (days === 1) return { status:'expire1',    cls:'badge-warn', text:'🟠 明天到期' };
+    if (days <= 3)  return { status:'expireWarn', cls:'badge-warn', text:`🟠 ${days}天到期` };
+  }
+  const total = (b.remaining || 0) + (b.unopened || 0) * (b.bottleVol || 0);
+  if (total <= 0)                return { status:'empty',        cls:'badge-none', text:'🗑️ 已用盡' };
+  if (total < needed)            return { status:'insufficient', cls:'badge-warn', text:'⚠️ 批號不足' };
+  if ((b.remaining||0) < needed) return { status:'needOpen',    cls:'badge-info', text:'🔄 需開新瓶' };
+  return { status:'ok', cls:'badge-ok', text:'✅ 充足' };
+}
+
+// ── Bulk dispensing reagents (Oil / HEPES) ──
+// 罐 = 小包裝（分裝後），瓶 = 大包裝（原裝，庫存扣除單位）
+const bulkReagents = [
+  {
+    id: 'oil',
+    name: 'Heavy Oil',
+    bigUnit: '罐 (flask)',
+    smallUnit: '瓶',
+    planBig: 0,
+    planSmall: 0,
+  },
+  {
+    id: 'hepes',
+    name: 'HEPES',
+    bigUnit: '罐 (flask)',
+    smallUnit: '瓶',
+    planBig: 0,
+    planSmall: 0,
+  },
+];
+
+// ── Reagent configuration data ──
+const reagentConfig = [
+  {
+    id: 'givf', name: 'Gx-IVF', label: '卵子培養液',
+    labelCls: 'text-slate-400 bg-slate-100',
+    border: 'border border-slate-200', headerBg: '', needed: 11.5, baseNeeded: 9.5,
+    bottleVol: PRODUCT_MAP['givf']?.bottleVol ?? 60, batches: []
+  },
+  {
+    id: 'aoa-ci', name: 'AOA 弘優 CI', label: '卵子添加劑',
+    labelCls: 'text-slate-400 bg-slate-100',
+    border: 'border border-slate-200', headerBg: '', needed: 2.0,
+    bottleVol: PRODUCT_MAP['aoa-ci']?.bottleVol ?? 10, batches: [],
+  },
+  {
+    id: 'h5gt', name: 'H5GT', label: '胚胎培養液',
+    labelCls: 'text-purple-500 bg-purple-50 border border-purple-100',
+    border: 'border-2 border-purple-200', headerBg: 'background:#faf8ff', needed: 8.0, baseNeeded: 6.0,
+    bottleVol: PRODUCT_MAP['h5gt']?.bottleVol ?? 30, batches: []
+  },
+  {
+    id: 'gxtl', name: 'GxTL', label: '胚胎培養液',
+    labelCls: 'text-blue-500 bg-blue-50 border border-blue-100',
+    border: 'border-2 border-blue-200', headerBg: 'background:#f5f8ff', needed: 12.0, baseNeeded: 10.0,
+    bottleVol: PRODUCT_MAP['gxtl']?.bottleVol ?? 30, batches: []
+  },
+  {
+    id: 'glue', name: 'EmbryoGlue', label: '植入培養液',
+    labelCls: 'text-slate-400 bg-slate-100',
+    border: 'border border-slate-200', headerBg: '', needed: 1.6,
+    bottleVol: PRODUCT_MAP['glue']?.bottleVol ?? 10, batches: []
+  }
+];
+
+/*
+ * ══════════════════════════════════════════════════
+ *  Phase 13 測試腳本 — 複製貼到瀏覽器 Console 執行
+ *  F5 重整後資料還原，Firebase 完全不受影響
+ * ══════════════════════════════════════════════════
+ *
+ * const _today = new Date();
+ * const _fmt = d => `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`;
+ * const _addDays = (d, n) => { const x = new Date(d); x.setDate(x.getDate() + n); return x; };
+ * const todayStr     = _fmt(_today);
+ * const tomorrowStr  = _fmt(_addDays(_today,  1));
+ * const farFutureStr = _fmt(_addDays(_today, 180));
+ *
+ * const givf = reagentConfig.find(c => c.id === 'givf');
+ * givf.batches = [
+ *   // ❌ A：今天到期 → days=0 → 應鎖死（radio disabled）
+ *   { lot:'TEST-A-今天到期', expiry:todayStr, remaining:30, unopened:0, blocked:false },
+ *   // 🔴 B：明天到期 → days=1 → 可選，顯示「🔴 明天到期（今日最後）」
+ *   { lot:'TEST-B-明天到期', expiry:tomorrowStr, remaining:30, unopened:0, blocked:false },
+ *   // ❌ C：開封 8 天前（Gx-IVF 開封期 7 天）→ openExpiry 昨天 → 應鎖死
+ *   { lot:'TEST-C-開封過期', expiry:farFutureStr,
+ *     openDate:_fmt(_addDays(_today,-8)), openExpiry:_fmt(_addDays(_today,-1)),
+ *     remaining:45, unopened:0, blocked:false },
+ *   // ✅ D：正常批號，remaining=30 → 可選，顯示「🗑️ 已耗盡」按鈕
+ *   { lot:'TEST-D-正常批號', expiry:farFutureStr, remaining:30, unopened:1, blocked:false }
+ * ];
+ *
+ * const el = document.getElementById('card-givf');
+ * if (el) {
+ *   el.innerHTML = buildBatchCardHTML(givf);
+ *   console.log('✅ 注射完成 | A→鎖死 | B→警示可選 | C→開封過期鎖死 | D→已耗盡按鈕');
+ * }
+ */
+
+const gm508Config = {
+  id: 'aoa-508', name: 'AOA 明美 GM508', needed: 2.0,
+  bottleVol: PRODUCT_MAP['aoa-508']?.bottleVol ?? 1, batches: []
+};
+
+// Firestore Timestamp / {seconds} / ISO 字串 → ISO 字串（無法解析回傳 null）
+function toIsoTs(v) {
+  if (!v) return null;
+  if (typeof v === 'string') return v;
+  if (typeof v.toDate === 'function') return v.toDate().toISOString();
+  if (typeof v.seconds === 'number') return new Date(v.seconds * 1000).toISOString();
+  return null;
+}
+
+// 入庫是否發生在快照之後：優先用 createdAt 精確時間比 submittedAt，
+// 只比日期會漏掉「當天備盤送出後才入庫」的瓶數（2026-09-07 AOA508 CACT-2607 少 2 瓶案例）
+function isReceivedAfterSnap(r, cutoffIso, snapDate) {
+  const created = toIsoTs(r.createdAt);
+  if (created && cutoffIso && cutoffIso.includes('T')) return created > cutoffIso;
+  return !!(r.receivedAt && r.receivedAt > snapDate);
+}
+
+// ── 送出前庫存變動檢查（2026-10-06 AOA508 手動校正 +2 被備盤送出覆蓋案例）──
+let _stockLoadGuard = null;
+
+// 入庫紀錄指紋：排除本頁「開新批號」自動補登的紀錄，避免自己擋自己
+function jinhuoSignature(records) {
+  return (records || [])
+    .filter(r => !String(r.id || '').startsWith('beipan-newlot-'))
+    .map(r => `${r.id}|${r.isVoided ? 1 : 0}|${r.receivedQty}|${r.qcStatus || ''}`)
+    .sort().join(',');
+}
+
+// 回傳 true = 頁面載入後有人改過庫存；查詢失敗一律放行，不因網路問題擋住備盤
+async function isStockChangedSinceLoad() {
+  if (!_stockLoadGuard) return false;
+  try {
+    const [jinhuoNow, manualNow] = await Promise.all([
+      window._fb.getJinhuoRecords(),
+      _stockLoadGuard.cutoff ? window._fb.getManualKucunLogsAfter(_stockLoadGuard.cutoff) : Promise.resolve([]),
+    ]);
+    return manualNow.length !== _stockLoadGuard.manualCount
+        || jinhuoSignature(jinhuoNow) !== _stockLoadGuard.jinhuoSig;
+  } catch (e) {
+    console.warn('[isStockChangedSinceLoad]', e);
+    return false;
+  }
+}
+
+// ── 從 Firebase 動態載入進貨批號，注入各 reagentConfig ──
+async function initBatchesFromFirebase() {
+  try {
+    const [jinhuoRecords, latestBeipan] = await Promise.all([
+      window._fb.getJinhuoRecords(),
+      window._fb.getLatestBeipan()
+    ]);
+
+    // 建立 beipan 快照查找表（key: reagentId_lotNumber）
+    const beipanMap = {};
+    if (latestBeipan?.batches) {
+      latestBeipan.batches.forEach(b => {
+        beipanMap[b.reagentId + '_' + b.selectedLot] = b;
+      });
+    }
+
+    // 快照日期（用於計算快照後新增的入庫量）
+    const snapDate = latestBeipan?.date || null;
+
+    // 路線 A+：cutoff 優先用精確的 submittedAt，舊快照 fallback 到 snapDate
+    const kucunCutoff = latestBeipan?.submittedAt || snapDate;
+    const kucunLogs = kucunCutoff
+      ? await window._fb.getManualKucunLogsAfter(kucunCutoff)
+      : [];
+
+    // 記下載入當下的庫存狀態，送出前比對（防止開著頁面期間別人校正/入庫被舊數字覆蓋）
+    _stockLoadGuard = { cutoff: kucunCutoff, manualCount: kucunLogs.length, jinhuoSig: jinhuoSignature(jinhuoRecords) };
+
+    // 建立 kucun 手動異動 delta map（瓶為單位，只影響 unopened）
+    const kucunDeltaMap = {};
+    kucunLogs.forEach(e => {
+      const key = e.productId + '_' + e.lotNumber;
+      if (!kucunDeltaMap[key]) kucunDeltaMap[key] = { unopenedDelta: 0 };
+      kucunDeltaMap[key].unopenedDelta += (e.qtyDelta ?? e.qty ?? 0);
+    });
+
+    // 過濾有效紀錄（排除作廢 & QC 未完成）
+    const valid = jinhuoRecords.filter(r => !r.isVoided && r.qcStatus !== 'pending');
+
+    // 依 productId + lotNumber 分組加總收到瓶數
+    // receivedAfterSnap：快照日期之後新入庫的量（入庫未被快照記錄，需補加入 unopened）
+    const lotMap = {};
+    valid.forEach(r => {
+      if (!r.productId || !r.lotNumber) return;
+      const key = r.productId + '_' + r.lotNumber;
+      if (!lotMap[key]) {
+        lotMap[key] = { productId: r.productId, lot: r.lotNumber, expiry: r.expiryDate || null, totalReceived: 0, receivedAfterSnap: 0 };
+      }
+      const qty = r.receivedQty || 0;
+      lotMap[key].totalReceived += qty;
+      if (snapDate && isReceivedAfterSnap(r, kucunCutoff, snapDate)) {
+        lotMap[key].receivedAfterSnap += qty;
+      }
+    });
+
+    // voidedAfterSnap：快照之後才被作廢的入庫量（用 updatedAt 判斷作廢動作發生的時間點）。
+    // 原本用 Math.min(..., totalReceived) 把 unopened 硬夾在「有效總入庫量」以下，
+    // 如果作廢發生在這批已經開過幾瓶之後，這個夾法會把已經真實開封的瓶數也一併「還」回來，
+    // 等於平白多出幾瓶——實際案例：GIVF 514331 這批因為重複登打入庫，作廢時已經開了 5 瓶，
+    // 用 min() 夾住直接把這 5 瓶開封紀錄抹掉，變成庫存一直多算 5 瓶。改成直接扣除作廢量，
+    // 不會動到已經真實開封的部分。
+    const voidedAfterSnap = {};
+    (jinhuoRecords || []).forEach(r => {
+      if (!r.isVoided || !r.productId || !r.lotNumber) return;
+      const voidedAt = r.updatedAt || '';
+      if (snapDate && voidedAt && voidedAt > (kucunCutoff || snapDate)) {
+        const key = r.productId + '_' + r.lotNumber;
+        voidedAfterSnap[key] = (voidedAfterSnap[key] || 0) + (r.receivedQty || 0);
+      }
+    });
+
+    // 注入各 config（beipan 快照有資料時，以快照的 remaining/unopened 為準；再疊加 kucun 手動異動）
+    [...reagentConfig, gm508Config].forEach(cfg => {
+      const lots = Object.values(lotMap).filter(l => l.productId === cfg.id);
+      cfg.batches = lots.map(l => {
+        const snap  = beipanMap[cfg.id + '_' + l.lot];
+        const delta = kucunDeltaMap[cfg.id + '_' + l.lot] || { unopenedDelta: 0 };
+        const voidedQty = voidedAfterSnap[cfg.id + '_' + l.lot] || 0;
+        const baseUnopened = snap != null
+          ? Math.max(0, snap.unopened + l.receivedAfterSnap - voidedQty)
+          : l.totalReceived;
+        return {
+          lot: l.lot,
+          expiry: l.expiry,
+          openExpiry: snap?.openExpiryDate || null,
+          openDate: snap?.openDate || null,
+          remaining: snap != null ? snap.remaining : 0,  // mL 只由備盤 ✏️ 調整，kucun 不碰
+          unopened: Math.max(0, baseUnopened + delta.unopenedDelta),
+          bottleVol: cfg.bottleVol || 0,
+        };
+      }).sort((a, b) => {
+        const da = a.expiry ? new Date(a.expiry) : new Date('9999-12-31');
+        const db = b.expiry ? new Date(b.expiry) : new Date('9999-12-31');
+        return da - db;
+      });
+    });
+  } catch (e) {
+    console.warn('[beipan] Firebase 批號載入失敗', e);
+  }
+}
+
+// ── Build a single batch table row ──
+function buildBatchRow(b, needed, cardId, checked) {
+  const badge        = calcBadge(b, needed);
+  const isExpired     = b.blocked || badge.status === 'expired';
+  const isOpenExpired = badge.status === 'open_expired';
+  const isEmpty       = badge.status === 'empty';
+  const days         = daysUntilExpiry(effectiveExpiry(b));
+  const expCls       = isExpired
+    ? 'text-slate-300 line-through'
+    : (days !== null && days <= 1) ? 'text-amber-600 font-semibold'
+    : (days !== null && days <= 3) ? 'text-amber-600 font-semibold'
+    : 'text-slate-700';
+  const openLine  = b.openExpiry
+    ? `<div class="text-xs ${isExpired ? 'text-slate-300' : 'text-slate-400'}">開封 → ${fmtDate(b.openExpiry)}</div>`
+    : `<div class="text-xs ${isExpired ? 'text-slate-300' : 'text-slate-400'}">未開封</div>`;
+  const badgeHtml = `<span class="${badge.cls} text-xs px-2 py-0.5 rounded-full font-medium">${badge.text}</span>`;
+
+  if (isOpenExpired) {
+    // 開封逾期：有備用瓶 → 開新品；無備用瓶（最後一瓶）→ 丟棄殘液
+    const openExpiredBtn = (b.unopened || 0) > 0
+      ? `<button onclick="replaceExpiredBottle('${cardId}','${b.lot}')" class="text-xs px-2.5 py-1 bg-red-100 text-red-700 hover:bg-red-200 rounded-full font-medium transition-colors whitespace-nowrap">🔴 點此開新瓶</button>`
+      : `<button onclick="toggleExhausted('${cardId}','${b.lot}')" class="text-xs px-2.5 py-1 bg-red-100 text-red-700 hover:bg-red-200 rounded-full font-medium transition-colors whitespace-nowrap">🗑️ 丟棄殘液</button>`;
+    return `<tr class="bg-red-50 transition-colors">
+      <td class="pl-4 py-3 text-center"><input type="radio" name="r-${cardId}" disabled></td>
+      <td class="px-3 py-3 font-mono font-semibold text-slate-800">${b.lot}</td>
+      <td class="px-3 py-3 text-slate-500 tabular">${b.openDate || '—'}</td>
+      <td class="px-3 py-3 tabular">
+        <div class="text-slate-700">${fmtDate(b.expiry)}</div>
+        <div class="text-xs text-red-500 font-medium">開封逾期 → ${fmtDate(b.openExpiry)}</div>
+      </td>
+      <td class="px-3 py-3 text-right tabular">
+        <div class="font-semibold text-red-600">${b.remaining > 0 ? b.remaining.toFixed(1) + ' mL' : '—'}</div>
+        <div class="text-xs text-slate-500">+${b.unopened || 0} 瓶未開封</div>
+      </td>
+      <td class="px-3 py-3">${openExpiredBtn}</td>
+      <td class="px-3 py-3">${badgeHtml}</td>
+    </tr>`;
+  }
+
+  if (isExpired) {
+    // 開封瓶有殘液時，保留「已耗盡」按鈕讓胚胎師歸零以解鎖未開封瓶
+    const expExhaustBtn = (b._exhaustedVol > 0 || b.remaining > 0)
+      ? (b.markedExhausted && !b._exhaustedByExpiry
+          ? `<button onclick="toggleExhausted('${cardId}','${b.lot}')" class="mt-1 block text-xs text-amber-600 font-medium transition-colors">↺ 復原</button>`
+          : !b.markedExhausted
+          ? `<button onclick="toggleExhausted('${cardId}','${b.lot}')" class="mt-1 block text-xs text-red-400 hover:text-red-600 transition-colors">🗑️ 已耗盡</button>`
+          : '')
+      : '';
+    return `<tr class="opacity-50 bg-slate-50">
+      <td class="pl-4 py-3 text-center"><input type="radio" name="r-${cardId}" disabled></td>
+      <td class="px-3 py-3 font-mono font-semibold text-slate-400 line-through">${b.lot}</td>
+      <td class="px-3 py-3 text-slate-400 tabular">${b.openDate || '—'}</td>
+      <td class="px-3 py-3 tabular">
+        <div class="${expCls}">${fmtDate(b.expiry)}</div>
+        ${openLine}
+      </td>
+      <td class="px-3 py-3 text-right tabular">
+        <div class="text-slate-400">${(b._exhaustedVol || b.remaining) > 0 ? (b._exhaustedVol || b.remaining).toFixed(1) + ' mL' : '—'}</div>
+        <div class="text-xs text-slate-300">+${b.unopened || 0} 瓶未開封</div>
+      </td>
+      <td class="px-3 py-3">${expExhaustBtn}</td>
+      <td class="px-3 py-3">${badgeHtml}</td>
+    </tr>`;
+  }
+
+  const calibrated = b._calibratedFrom !== undefined;
+  const remCls   = calibrated                        ? 'text-violet-600' :
+                   badge.status === 'insufficient'   ? 'text-red-600' :
+                   badge.status === 'needOpen'        ? 'text-amber-700' : 'text-slate-800';
+  const isReallyUnopened = !b.openExpiry && !b.openDate;
+  const remText  = (b.remaining > 0) ? `${b.remaining.toFixed(1)} mL` : isReallyUnopened ? '未開封' : '已耗盡';
+  const calibTag = calibrated ? ' <span class="text-xs font-normal text-violet-400">✓已校正</span>' : '';
+  const unopText = `+${b.unopened || 0} 瓶未開封`;
+  const rowBg = b.markedExhausted ? 'row-ok bg-amber-50'
+              : isEmpty           ? 'bg-slate-100 opacity-80'
+              :                     'row-ok hover:bg-slate-50';
+
+  // 效期類 badge 會蓋掉數量狀態，在效期 badge 下方補顯示數量次要 badge
+  let quantityBadgeHtml = '';
+  if (badge.status === 'expire1' || badge.status === 'expireWarn') {
+    const total = (b.remaining || 0) + (b.unopened || 0) * (b.bottleVol || 0);
+    if (total < needed) {
+      quantityBadgeHtml = `<div class="mt-1"><span class="badge-warn text-xs px-2 py-0.5 rounded-full font-medium">⚠️ 批號不足</span></div>`;
+    } else if ((b.remaining || 0) < needed) {
+      quantityBadgeHtml = `<div class="mt-1"><span class="badge-info text-xs px-2 py-0.5 rounded-full font-medium">🔄 需開新瓶</span></div>`;
+    }
+  }
+
+  // 狀態機：三態互斥，鎖定後全隱藏
+  const escapedLot = b.lot.replace(/'/g, "\\'");
+  let actionBtns = '';
+  if (!window._beipanLocked) {
+    if (b.markedExhausted && !b._exhaustedByExpiry) {
+      // 狀態 A：已標記耗盡 → 只顯示「復原殘液」
+      actionBtns = `<button onclick="toggleExhausted('${cardId}','${escapedLot}')" class="mt-1 block text-xs text-amber-600 font-medium transition-colors">↺ 復原殘液</button>`;
+    } else if (!b.markedExhausted) {
+      // 狀態 B：正常開封 → 依條件顯示丟棄 / 取消（兩者可同時出現但不與 A 共存）
+      if (b.openDate && !b._isAutoLot && !b.markedExhausted) {
+        actionBtns += `<button onclick="modifyRemaining('${cardId}','${escapedLot}')" class="mt-1 block text-xs text-violet-500 hover:text-violet-700 font-medium transition-colors">✏️ 修改剩餘量</button>`;
+      }
+      if ((b._manuallyOpened || 0) > 0) {
+        actionBtns += `<button onclick="cancelOpenBottle('${cardId}','${escapedLot}')" class="mt-1 block text-xs text-blue-400 hover:text-blue-600 transition-colors">↩ 取消開瓶</button>`;
+      }
+    }
+  }
+
+  return `<tr class="${rowBg} transition-colors">
+    <td class="pl-4 py-3 text-center"><input type="radio" name="r-${cardId}" value="${b.lot}" ${checked?'checked':''} ${isEmpty?'disabled title="帳面已耗盡，如需修正請至庫存總覽→手動調整"':''} onchange="onBatchSelect('${cardId}','${badge.status}')"></td>
+    <td class="px-3 py-3 font-mono font-semibold text-slate-800">${b.lot}</td>
+    <td class="px-3 py-3 text-slate-500 tabular">${b.openDate || '—'}</td>
+    <td class="px-3 py-3 tabular">
+      <div class="${expCls}">${fmtDate(b.expiry)}</div>
+      ${openLine}
+    </td>
+    <td class="px-3 py-3 text-right tabular">
+      <div class="font-semibold ${remCls}">${remText}${calibTag}</div>
+      <div class="text-xs text-slate-400">${unopText}</div>
+    </td>
+    <td class="px-3 py-3">${actionBtns}</td>
+    <td class="px-3 py-3">${badgeHtml}${quantityBadgeHtml}</td>
+  </tr>`;
+}
+
+// ── 擷取單張卡片的當前使用者狀態（重繪前保存用）──
+function getCardState(id) {
+  const domId      = (id === 'aoa-508') ? 'gm508' : id;
+  const panelId    = domId + '-second';
+  const secondPanel = document.getElementById(panelId);
+  return {
+    selectedLot: document.querySelector(`input[name="r-${id}"]:checked`)?.value || null,
+    mixOpen:     secondPanel ? !secondPanel.classList.contains('hidden') : false,
+    firstVol:    document.getElementById(domId + '-first-vol')?.value || '',
+    secondLot:   document.getElementById(domId + '-second-lot')?.value || '',
+    secondNote:  document.getElementById(domId + '-second-note')?.value || '',
+  };
+}
+
+// ── 自動儲存草稿 ──
+let _draftTimer = null;
+let _isDraftSaving = false;
+
+function getDraftDateStr() {
+  const d = new Date();
+  return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`;
+}
+
+function getDraftKey() {
+  return `beipan-draft-${getDraftDateStr()}`;
+}
+
+// 自動儲存狀態燈號，比照 gupan.html 的 setAutosaveBadge()/setFetchBadge()
+function setDraftAutosaveBadge(text) {
+  const el = document.getElementById('beipan-autosave-label');
+  if (el) el.textContent = text;
+}
+function hhmmNow() {
+  const d = new Date();
+  return `${String(d.getHours()).padStart(2,'0')}:${String(d.getMinutes()).padStart(2,'0')}`;
+}
+
+async function saveDraft() {
+  const allIds = reagentConfig.map(c => c.id).concat(['aoa-508']);
+  const cards = {};
+  allIds.forEach(id => { cards[id] = getCardState(id); });
+
+  const givf = givfDishes.map((_, i) => {
+    const inp = document.querySelector(`#givf-row-${i} input[type="number"]`);
+    return inp ? inp.value : '';
+  });
+  const matrix = matrixDishes.map((_, i) => ({
+    h5gt: document.querySelector(`#mrow-${i} .cell-h5gt input`)?.value ?? '',
+    gxtl: document.querySelector(`#mrow-${i} .cell-gxtl input`)?.value ?? '',
+  }));
+  const bulkSmall = {}, bulkLot = {};
+  bulkReagents.forEach(cfg => {
+    bulkSmall[cfg.id] = document.getElementById(`bulk-small-${cfg.id}`)?.value ?? '';
+    bulkLot[cfg.id]   = document.getElementById(`bulk-lot-${cfg.id}`)?.value   ?? '';
+  });
+
+  // 補存 batch 記憶體物件（就地校正的 _calibratedFrom / remaining 不在 DOM 裡）
+  const batchData = {};
+  [...reagentConfig, gm508Config].forEach(cfg => {
+    batchData[cfg.id] = cfg.batches.map(b => ({
+      lot:             b.lot,
+      remaining:       b.remaining,
+      unopened:        b.unopened,
+      openDate:        b.openDate,
+      openExpiry:      b.openExpiry,
+      _calibratedFrom: b._calibratedFrom,
+      _exhaustedVol:   b._exhaustedVol,
+      markedExhausted: b.markedExhausted,
+      _manuallyOpened: b._manuallyOpened,
+      _isAutoLot:             b._isAutoLot,
+      _autoJinhuoId:          b._autoJinhuoId,
+      _exhaustedByExpiry:     b._exhaustedByExpiry,
+      _prevDates:             b._prevDates,
+      _pendingTriggeredExhaust: b._pendingTriggeredExhaust,
+    }));
+  });
+
+  const payload = {
+    note: document.getElementById('beipan-note-input')?.value || '',
+    glue: document.getElementById('glue-plan-input')?.value || '',
+    givf, givfKeys: givfDishes.map(d => d.key), matrix, bulkSmall, bulkLot, cards, batchData,
+    gupanConfirmedToken: window._gupanConfirmedToken || null,
+  };
+  const payloadJson = JSON.stringify(payload);
+  localStorage.setItem(getDraftKey(), payloadJson);
+
+  // 網路慢時避免堆疊出多個重疊的雲端寫入請求
+  if (_isDraftSaving) return;
+  _isDraftSaving = true;
+  try {
+    // batchData 裡有些欄位（例如 _calibratedFrom 沒設定時）會是 undefined，
+    // JSON.stringify 會自動略過 undefined 欄位，Firestore setDoc 則會直接報錯拒絕整份寫入，
+    // 用同一份已經序列化過的 JSON 字串重新 parse 回來，確保送進 Firestore 的物件裡不會有 undefined
+    await window._fb?.saveBeipanDraft?.(getDraftDateStr(), JSON.parse(payloadJson));
+    setDraftAutosaveBadge(`自動儲存 ${hhmmNow()}`);
+  } catch (e) {
+    console.warn('[beipan] 雲端草稿寫入失敗', e);
+    showToast('雲端儲存失敗，資料僅存本機', 'warn');
+  } finally {
+    _isDraftSaving = false;
+  }
+}
+
+async function loadDraft() {
+  let draft = null;
+  try { draft = await window._fb?.getBeipanDraft?.(getDraftDateStr()); } catch(e) { console.warn('[beipan] 雲端草稿讀取失敗', e); }
+  if (!draft) {
+    try { draft = JSON.parse(localStorage.getItem(getDraftKey()) || 'null'); } catch(e) {}
+  }
+  if (!draft || draft._cleared) return;
+  if (draft.savedAt) setDraftAutosaveBadge(`雲端進度 ${hhmmNow()}`);
+
+  // 草稿如果是對應「舊」估盤存的（估盤後來被重新確認過、數字可能已經不同），
+  // 盤子數量／矩陣／Glue 這幾個會直接覆蓋畫面預填值的欄位就不套用，避免用舊草稿蓋掉剛載入的新估盤數字。
+  // 批號校正、備註、大宗耗材等跟估盤本身無關的欄位不受影響，照常還原。
+  // 只要目前有載到估盤（_gupanConfirmedToken 存在），草稿的 token 對不上（含舊格式草稿完全沒有這欄位）就一律當作過期，
+  // 不能只在「兩邊都有 token」時才比對，否則舊草稿會直接繞過這層防呆
+  const isStaleAgainstEstimate = !!window._gupanConfirmedToken
+    && draft.gupanConfirmedToken !== window._gupanConfirmedToken;
+  if (isStaleAgainstEstimate) {
+    console.log('[beipan] 偵測到草稿對應的估盤已過期，略過盤子數量/矩陣/Glue 的還原');
+  } else {
+    const draftGivfIdx = resolveGivfIndexes(draft.givfKeys, (draft.givf || []).length);
+    draft.givf?.forEach((val, i) => {
+      const inp = document.querySelector(`#givf-row-${draftGivfIdx[i]} input[type="number"]`);
+      if (inp && val !== '') { inp.value = val; inp.dispatchEvent(new Event('input')); }
+    });
+    draft.matrix?.forEach((pair, i) => {
+      const h5 = document.querySelector(`#mrow-${i} .cell-h5gt input`);
+      const gx = document.querySelector(`#mrow-${i} .cell-gxtl input`);
+      if (h5 && pair.h5gt !== '') { h5.value = pair.h5gt; h5.dispatchEvent(new Event('input')); }
+      if (gx && pair.gxtl !== '') { gx.value = pair.gxtl; gx.dispatchEvent(new Event('input')); }
+    });
+    if (draft.glue !== '') {
+      const glueInp = document.getElementById('glue-plan-input');
+      if (glueInp) { glueInp.value = draft.glue; glueInp.dispatchEvent(new Event('input')); }
+    }
+  }
+  bulkReagents.forEach(cfg => {
+    const sm  = document.getElementById(`bulk-small-${cfg.id}`);
+    const lot = document.getElementById(`bulk-lot-${cfg.id}`);
+    if (sm  && draft.bulkSmall?.[cfg.id] !== undefined) sm.value  = draft.bulkSmall[cfg.id];
+    if (lot && draft.bulkLot?.[cfg.id]   !== undefined) lot.value = draft.bulkLot[cfg.id];
+  });
+  if (draft.note) {
+    const noteInp = document.getElementById('beipan-note-input');
+    if (noteInp) noteInp.value = draft.note;
+  }
+  // 先把 batch 記憶體物件寫回（就地校正的 _calibratedFrom / remaining）
+  if (draft.batchData) {
+    [...reagentConfig, gm508Config].forEach(cfg => {
+      const savedBatches = draft.batchData[cfg.id];
+      if (!savedBatches) return;
+      savedBatches.forEach(sb => {
+        let batch = cfg.batches.find(b => b.lot === sb.lot);
+        if (!batch && sb._isAutoLot) {
+          // P4-2：草稿裡記錄的 _isAutoLot 批號（本 session 手動新增），重新插入記憶體陣列
+          batch = { lot: sb.lot, blocked: false };
+          cfg.batches.push(batch);
+        }
+        if (!batch) return;
+        const hasLocalChanges = (sb._manuallyOpened > 0)
+          || (sb._calibratedFrom !== undefined)
+          || sb.markedExhausted
+          || sb._isAutoLot;
+        if (hasLocalChanges) {
+          batch.remaining = sb.remaining ?? batch.remaining;
+          batch.unopened  = sb.unopened  ?? batch.unopened;
+        }
+        batch._manuallyOpened = sb._manuallyOpened ?? batch._manuallyOpened;
+        batch.openDate        = sb.openDate        ?? null;
+        batch.openExpiry      = sb.openExpiry      ?? null;
+        if (sb._calibratedFrom !== undefined) batch._calibratedFrom = sb._calibratedFrom;
+        else delete batch._calibratedFrom;
+        if (sb._exhaustedVol !== undefined) batch._exhaustedVol = sb._exhaustedVol;
+        else delete batch._exhaustedVol;
+        if (sb.markedExhausted !== undefined) batch.markedExhausted = sb.markedExhausted;
+        else delete batch.markedExhausted;
+        if (sb._isAutoLot) batch._isAutoLot = true;
+        if (sb._autoJinhuoId) batch._autoJinhuoId = sb._autoJinhuoId;
+        if (sb._exhaustedByExpiry !== undefined) batch._exhaustedByExpiry = sb._exhaustedByExpiry;
+        if (sb._prevDates)                        batch._prevDates         = sb._prevDates;
+        if (sb._pendingTriggeredExhaust !== undefined) batch._pendingTriggeredExhaust = sb._pendingTriggeredExhaust;
+      });
+    });
+  }
+
+  // 還原卡片狀態（在 recalcAllNeeded 觸發重繪後覆蓋）
+  if (draft.cards) {
+    const allIds = reagentConfig.map(c => c.id).concat(['aoa-508']);
+    allIds.forEach(id => {
+      const saved = draft.cards[id];
+      if (!saved) return;
+      const el = document.getElementById('card-' + id);
+      if (!el) return;
+      if (id === 'aoa-508') {
+        el.innerHTML = buildGM508HTML(saved);
+      } else {
+        const cfg = reagentConfig.find(c => c.id === id);
+        if (cfg) el.innerHTML = buildBatchCardHTML(cfg, saved);
+      }
+    });
+  }
+  // 草稿還原後喚醒警告 Banner（觸發已選中 radio 的 change 事件）
+  setTimeout(() => {
+    document.querySelectorAll('#state-b input[type="radio"]:checked').forEach(r => {
+      r.dispatchEvent(new Event('change'));
+    });
+  }, 150);
+}
+
+function scheduleDraftSave() {
+  clearTimeout(_draftTimer);
+  _draftTimer = setTimeout(saveDraft, 1500);
+}
+
+function initDraftListeners() {
+  document.addEventListener('input', e => {
+    if (e.target.closest('#state-b')) scheduleDraftSave();
+  });
+  document.addEventListener('change', e => {
+    if (e.target.type === 'radio' && e.target.closest('#state-b')) scheduleDraftSave();
+  });
+}
+
+// 賦予 Radio 按鈕再次點擊可取消的功能
+function initRadioToggle() {
+  document.addEventListener('click', function(e) {
+    if (e.target.tagName === 'INPUT' && e.target.type === 'radio') {
+      if (e.target.dataset.wasChecked === 'true') {
+        e.target.checked = false;
+        e.target.dataset.wasChecked = 'false';
+        e.target.dispatchEvent(new Event('change'));
+      } else {
+        document.querySelectorAll(`input[name="${e.target.name}"]`).forEach(r => r.dataset.wasChecked = 'false');
+        e.target.dataset.wasChecked = 'true';
+      }
+    }
+  });
+}
+
+// 已耗盡：開封瓶沒有殘液、也沒有未開封瓶 → 實際上不能用
+function isDepleted(b) {
+  return (b.remaining || 0) <= 0 && (b.unopened || 0) <= 0;
+}
+
+// ── Build GM508 standalone collapsible card HTML ──
+function buildGM508HTML(savedState) {
+  const gm = gm508Config;
+
+  // Build sorted batch rows (same logic as buildBatchCardHTML)
+  // v9d：open_expired 納入 validBatches，統一按 FEFO 排序 → 自然置頂，消除開新瓶後的跳位
+  const validBatches = gm.batches
+    .filter(b => { if (b.blocked) return false; const s = calcBadge(b, gm.needed).status; return s !== 'expired'; })
+    .sort((a, b) => (effectiveExpiry(a) || '9999') < (effectiveExpiry(b) || '9999') ? -1 : 1);
+  const expiredBatches = gm.batches.filter(b => b.blocked || calcBadge(b, gm.needed).status === 'expired');
+  const shownExpired = expiredBatches.length === 0 ? [] : (() => {
+    const withStock = expiredBatches.filter(b => (b._exhaustedVol || b.remaining) > 0 || (b.unopened || 0) > 0);
+    if (withStock.length > 0) return [withStock[withStock.length - 1]];
+    return [expiredBatches[expiredBatches.length - 1]];
+  })();
+  // 排序：可用 → 灰底（已用盡）→ 已過期 → 已耗盡（無殘液也無未開瓶，維持原樣式但沉底，避免誤找）
+  const usableBatches   = validBatches.filter(b => !isDepleted(b));
+  const grayBatches     = validBatches.filter(b => isDepleted(b) && calcBadge(b, gm.needed).status === 'empty');
+  const depletedBatches = validBatches.filter(b => isDepleted(b) && calcBadge(b, gm.needed).status !== 'empty');
+  const orderedBatches = [...usableBatches, ...grayBatches, ...shownExpired, ...depletedBatches];
+  const batchRows = orderedBatches.length
+    ? orderedBatches.map(b => buildBatchRow(b, gm.needed, 'aoa-508', savedState?.selectedLot === b.lot)).join('')
+    : `<tr><td colspan="7" class="py-4 text-center text-sm text-slate-400">尚無進貨批號資料</td></tr>`;
+
+  const activeLots = gm.batches.filter(b => {
+    if (b.blocked) return false;
+    const s = calcBadge(b, gm.needed).status;
+    return s !== 'expired' && s !== 'open_expired' && s !== 'empty';
+  });
+  const gm508PrimaryLot    = savedState?.selectedLot || '';
+  const gm508SecondHidden  = 'hidden '; // 混批入口已移除，舊草稿 mixOpen 不再展開
+  const lotOpts = activeLots
+    .filter(b => b.lot !== gm508PrimaryLot)
+    .map(b => `<option value="${b.lot}" ${b.lot === savedState?.secondLot ? 'selected' : ''}>${b.lot}</option>`)
+    .join('');
+
+  return `
+<div class="bg-white rounded-xl border border-slate-200 overflow-hidden">
+  <div class="px-5 py-3 border-b border-slate-100 flex items-center justify-between flex-wrap gap-2">
+    <div class="flex items-center gap-2">
+      <span class="font-heading font-semibold text-slate-800">AOA 明美 GM508</span>
+      <span class="text-xs text-slate-400 bg-slate-100 px-2 py-0.5 rounded-full font-medium">卵子添加劑</span>
+    </div>
+    <div class="inline-flex items-baseline gap-1.5">
+      <span class="text-sm text-slate-500">今日需用</span>
+      <span class="text-2xl font-bold text-slate-900 tabular">${gm.needed.toFixed(1)}</span>
+      <span class="text-sm text-slate-400">mL</span>
+    </div>
+  </div>
+  <div id="gm508-section">
+    <div class="overflow-x-auto">
+      <table class="w-full text-sm min-w-[600px]">
+        <thead class="border-b border-slate-100 text-xs text-slate-400">
+          <tr>
+            <th class="w-9 py-2.5 pl-4 text-center font-medium">選</th>
+            <th class="py-2.5 px-3 text-left font-medium">批號</th>
+            <th class="py-2.5 px-3 text-left font-medium">開封日</th>
+            <th class="py-2.5 px-3 text-left font-medium">到期日</th>
+            <th class="py-2.5 px-3 text-right font-medium">剩餘量</th>
+            <th class="py-2.5 px-3 text-left font-medium">操作</th>
+            <th class="py-2.5 px-3 text-left font-medium">狀態</th>
+          </tr>
+        </thead>
+        <tbody class="divide-y divide-slate-50">${batchRows}</tbody>
+      </table>
+    </div>
+    <div id="gm508-warn-banner" class="hidden px-5 py-2.5 bg-amber-50 border-t border-amber-200 flex items-center gap-2">
+      <svg class="w-4 h-4 text-amber-500 flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.538-1.333-3.308 0L3.732 16c-.77 1.333.192 3 1.732 3z"/></svg>
+      <span class="text-xs font-semibold text-amber-800">⚠️ 帳面剩餘不足今日所需，如需補足請先登記新開瓶</span>
+    </div>
+    <div class="hidden">
+      <input type="text" id="gm508-patient-id">
+    </div>
+    <div class="px-5 py-3 border-t border-slate-100 flex items-center gap-4">
+      <button onclick="openModal('AOA 明美 GM508','aoa-508')" class="text-xs text-primary hover:text-primary-dark font-medium flex items-center gap-1 transition-colors">
+        <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 4v16m8-8H4"/></svg>登記新開瓶
+      </button>
+    </div>
+    <div id="gm508-second" class="${gm508SecondHidden}px-5 py-4 bg-slate-50 border-t border-slate-100">
+      <div class="text-xs text-slate-500 mb-2 font-medium">混批批號</div>
+      <div class="flex items-center gap-2 flex-wrap mb-3">
+        <select id="gm508-second-lot" class="text-sm border border-slate-200 rounded-lg px-3 py-1.5 bg-white focus:outline-none focus:ring-2 focus:ring-primary">${lotOpts}</select>
+      </div>
+      <div class="flex flex-col gap-2">
+        <div class="flex items-center gap-2 text-sm flex-wrap">
+          <span class="text-slate-500 shrink-0">第一批取用量：</span>
+          <input type="number" id="gm508-first-vol" min="0" step="0.1" placeholder="mL"
+            value="${savedState?.firstVol || ''}"
+            oninput="onFirstVolInput('aoa-508')"
+            class="w-20 border border-slate-200 rounded-lg px-2 py-1 text-sm bg-white focus:outline-none focus:ring-2 focus:ring-primary">
+          <span class="text-slate-400">mL</span>
+          <span id="gm508-vol-warn" class="hidden text-xs text-red-500 font-medium">⚠ 超出第一批剩餘量</span>
+        </div>
+        <div class="flex items-center gap-2 text-sm">
+          <span class="text-slate-400 shrink-0">第二批需要量：</span>
+          <span id="gm508-second-vol" class="font-semibold text-primary">—</span>
+          <span class="text-slate-400">mL</span>
+        </div>
+        <input type="text" id="gm508-second-note" placeholder="混批備註（選填）"
+          value="${savedState?.secondNote || ''}"
+          class="text-sm border border-slate-200 rounded-lg px-3 py-1.5 bg-white focus:outline-none focus:ring-2 focus:ring-primary">
+      </div>
+      <button onclick="toggleSecondBatch('aoa-508')" class="mt-3 text-xs text-red-400 hover:text-red-600 font-medium">移除混批</button>
+    </div>
+  </div>
+</div>`;
+}
+
+// ── Build a full batch card HTML ──
+function buildBatchCardHTML(cfg, savedState) {
+  // v9d：open_expired 納入有效批號池，統一按 FEFO 排序 → 自然置頂，消除跳位現象
+  const validBatches = cfg.batches
+    .filter(b => {
+      if (b.blocked) return false;
+      const s = calcBadge(b, cfg.needed).status;
+      return s !== 'expired' && s !== 'empty';
+    })
+    .sort((a, b) => (effectiveExpiry(a) || '9999') < (effectiveExpiry(b) || '9999') ? -1 : 1);
+
+  // 帳面已用盡（未過期，灰底但允許點選）
+  const emptyBatches = cfg.batches.filter(b => !b.blocked && calcBadge(b, cfg.needed).status === 'empty' && b.markedExhausted);
+
+  // 真正過期（鎖死）
+  const expiredBatches = cfg.batches.filter(b => b.blocked || calcBadge(b, cfg.needed).status === 'expired');
+  const shownExpired   = expiredBatches.length === 0 ? [] : (() => {
+    // 優先顯示最新一筆有實體庫存（剩餘 mL 或未開封瓶）的過期批號
+    // withRem[0] 舊邏輯只看 remaining，會讓「有未開封瓶但 remaining=0」的批號消失
+    const withStock = expiredBatches.filter(b => (b._exhaustedVol || b.remaining) > 0 || (b.unopened || 0) > 0);
+    if (withStock.length > 0) return [withStock[withStock.length - 1]];
+    return [expiredBatches[expiredBatches.length - 1]];
+  })();
+
+  // 依序排列：可用批號(FEFO，含 open_expired) → 帳面已用盡(灰底) → 完全過期 → 已耗盡(無殘液也無未開瓶，沉底)
+  const orderedForDisplay = [
+    ...validBatches.filter(b => !isDepleted(b)),
+    ...emptyBatches, ...shownExpired,
+    ...validBatches.filter(b => isDepleted(b)),
+  ];
+  let firstActive = true;
+  const rows = orderedForDisplay.map(b => {
+    const bs = calcBadge(b, cfg.needed).status;
+    const isExpiredRow  = b.blocked || bs === 'expired';
+    const isOpenExpRow  = bs === 'open_expired';
+    const isChecked     = savedState?.selectedLot === b.lot;
+    if (!isExpiredRow && !isOpenExpRow) firstActive = false;
+    return buildBatchRow(b, cfg.needed, cfg.id, isChecked);
+  }).join('');
+
+  const activeLots = cfg.batches.filter(b => {
+    if (b.blocked) return false;
+    const s = calcBadge(b, cfg.needed).status;
+    return s !== 'expired' && s !== 'open_expired' && s !== 'empty';
+  });
+  const primaryLot     = savedState?.selectedLot || '';
+  const lotOpts        = activeLots
+    .filter(b => b.lot !== primaryLot)
+    .map(b => `<option value="${b.lot}" ${b.lot === savedState?.secondLot ? 'selected' : ''}>${b.lot}</option>`)
+    .join('');
+  const secondHiddenClass = 'hidden '; // 混批入口已移除，舊草稿 mixOpen 不再展開
+  const hdrStyle       = cfg.headerBg ? ` style="${cfg.headerBg}"` : '';
+
+  return `
+<div class="bg-white rounded-xl ${cfg.border} overflow-hidden">
+  <div class="px-5 py-3 border-b border-slate-100 flex items-center justify-between flex-wrap gap-2"${hdrStyle}>
+    <div class="flex items-center gap-2">
+      <span class="font-heading font-semibold text-slate-800">${cfg.name}</span>
+      <span class="text-xs ${cfg.labelCls} px-2 py-0.5 rounded-full font-medium">${cfg.label}</span>
+    </div>
+    <div class="text-right">
+      <div class="inline-flex items-baseline gap-1.5">
+        <span class="text-sm text-slate-500">今日需用</span>
+        <span class="text-2xl font-bold text-slate-900 tabular">${cfg.needed.toFixed(1)}</span>
+        <span class="text-sm text-slate-400">mL</span>
+      </div>
+      ${cfg.id === 'givf' && cfg._breakdown ? `<div class="text-xs text-slate-400 mt-0.5">OPU ${cfg._breakdown.opu.toFixed(1)} ＋ 精蟲 ${cfg._breakdown.sperm.toFixed(1)} ＋ 其他 ${cfg._breakdown.other.toFixed(1)} mL</div>` : ''}
+    </div>
+  </div>
+  <div class="overflow-x-auto">
+    <table class="w-full text-sm min-w-[600px]">
+      <thead class="border-b border-slate-100 text-xs text-slate-400"${hdrStyle}>
+        <tr>
+          <th class="w-9 py-2.5 pl-4 text-center font-medium">選</th>
+          <th class="py-2.5 px-3 text-left font-medium">批號</th>
+          <th class="py-2.5 px-3 text-left font-medium">開封日</th>
+          <th class="py-2.5 px-3 text-left font-medium">到期日</th>
+          <th class="py-2.5 px-3 text-right font-medium">剩餘量</th>
+          <th class="py-2.5 px-3 text-left font-medium">操作</th>
+          <th class="py-2.5 px-3 text-left font-medium">狀態</th>
+        </tr>
+      </thead>
+      <tbody class="divide-y divide-slate-50">${rows || `<tr><td colspan="7" class="py-4 text-center text-sm text-slate-400">尚無進貨批號資料</td></tr>`}</tbody>
+    </table>
+  </div>
+  <div id="${cfg.id}-warn-banner" class="hidden px-5 py-2.5 bg-amber-50 border-t border-amber-200 flex items-center gap-2">
+    <svg class="w-4 h-4 text-amber-500 flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.538-1.333-3.308 0L3.732 16c-.77 1.333.192 3 1.732 3z"/></svg>
+    <span class="text-xs font-semibold text-amber-800">⚠️ 帳面剩餘不足今日所需，如需補足請先登記新開瓶</span>
+  </div>
+  <div class="px-5 py-3 border-t border-slate-100 flex items-center gap-4">
+    <button onclick="openModal('${cfg.name}','${cfg.id}')" class="text-xs text-primary hover:text-primary-dark font-medium flex items-center gap-1 transition-colors">
+      <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 4v16m8-8H4"/></svg>登記新開瓶
+    </button>
+  </div>
+  <div id="${cfg.id}-second" class="${secondHiddenClass}px-5 py-4 bg-slate-50 border-t border-slate-100">
+    <div class="text-xs text-slate-500 mb-2 font-medium">混批批號</div>
+    <div class="flex items-center gap-2 flex-wrap mb-3">
+      <select id="${cfg.id}-second-lot" class="text-sm border border-slate-200 rounded-lg px-3 py-1.5 bg-white focus:outline-none focus:ring-2 focus:ring-primary">${lotOpts}</select>
+    </div>
+    <div class="flex flex-col gap-2">
+      <div class="flex items-center gap-2 text-sm flex-wrap">
+        <span class="text-slate-500 shrink-0">第一批取用量：</span>
+        <input type="number" id="${cfg.id}-first-vol" min="0" step="0.1" placeholder="mL"
+          value="${savedState?.firstVol || ''}"
+          oninput="onFirstVolInput('${cfg.id}')"
+          class="w-20 border border-slate-200 rounded-lg px-2 py-1 text-sm bg-white focus:outline-none focus:ring-2 focus:ring-primary">
+        <span class="text-slate-400">mL</span>
+        <span id="${cfg.id}-vol-warn" class="hidden text-xs text-red-500 font-medium">⚠ 超出第一批剩餘量</span>
+      </div>
+      <div class="flex items-center gap-2 text-sm">
+        <span class="text-slate-400 shrink-0">第二批需要量：</span>
+        <span id="${cfg.id}-second-vol" class="font-semibold text-primary">—</span>
+        <span class="text-slate-400">mL</span>
+      </div>
+      <input type="text" id="${cfg.id}-second-note" placeholder="混批備註（選填）"
+        value="${savedState?.secondNote || ''}"
+        class="text-sm border border-slate-200 rounded-lg px-3 py-1.5 bg-white focus:outline-none focus:ring-2 focus:ring-primary">
+    </div>
+    <button onclick="toggleSecondBatch('${cfg.id}')" class="mt-3 text-xs text-red-400 hover:text-red-600 font-medium">移除混批</button>
+  </div>
+</div>`;
+}
+
+// ── Render all batch cards ──
+function buildAllBatchCards() {
+  reagentConfig.forEach(cfg => {
+    const el = document.getElementById('card-' + cfg.id);
+    if (el) el.innerHTML = buildBatchCardHTML(cfg);
+  });
+  const gm508El = document.getElementById('card-aoa-508');
+  if (gm508El) gm508El.innerHTML = buildGM508HTML();
+}
+
+// ── Batch selection: show/hide warning banner + auto-expand second batch ──
+function onBatchSelect(cardId, status) {
+  const banner      = document.getElementById(cardId + '-warn-banner');
+  const mixNote     = document.getElementById(cardId + '-mix-note');
+  const secondPanel = document.getElementById(cardId + '-second');
+
+  const selectedLot = document.querySelector(`input[name="r-${cardId}"]:checked`)?.value;
+
+  // 取消選取：收起所有警告與混批面板
+  if (!selectedLot) {
+    if (banner)      banner.classList.add('hidden');
+    if (mixNote)     mixNote.classList.add('hidden');
+    if (secondPanel) secondPanel.classList.add('hidden');
+    if (typeof scheduleDraftSave === 'function') scheduleDraftSave();
+    return;
+  }
+
+  const isInsuff = (status === 'insufficient');
+  if (banner)    banner.classList.toggle('hidden', !isInsuff);
+  if (mixNote)   mixNote.classList.toggle('hidden', !isInsuff);
+
+  const cfg = (cardId === 'aoa-508') ? gm508Config : reagentConfig.find(c => c.id === cardId);
+  const selectedBatch = cfg.batches.find(b => b.lot === selectedLot);
+  if (!selectedBatch) return;
+
+  const needed = cfg.needed || 0;
+  const rem = selectedBatch.remaining || 0;
+
+  let toastDelay = 0;
+
+  // A：帳面液量不足（rem 用 || 0 避免 remaining=undefined 時比較永遠為 false）
+  if (needed > 0 && rem < needed) {
+    showToast(`提醒：該瓶體積不足今日需用量（帳面剩餘 ${rem.toFixed(1)} mL）`, 'warn', 6000);
+    toastDelay = 300;
+  }
+
+  // B：FEFO 跳批（上方仍有效期更早且有庫存的批號）
+  const hasEarlierWithStock = cfg.batches.some(b => {
+    if (b.lot === selectedLot || b.blocked || b.markedExhausted) return false;
+    const s = calcBadge(b, needed).status;
+    if (s === 'expired' || s === 'open_expired' || s === 'empty') return false;
+    const hasStock = (b.remaining > 0) || (b.unopened > 0);
+    return hasStock && (b.expiry || '') < (selectedBatch.expiry || '');
+  });
+  if (hasEarlierWithStock) {
+    const fefoMsg = '⚠️ 上方仍有效期較早的批號尚有庫存';
+    if (toastDelay > 0) {
+      setTimeout(() => showToast(fefoMsg, 'warn', 6000), toastDelay);
+    } else {
+      showToast(fefoMsg, 'warn', 6000);
+    }
+  }
+}
+
+// ── Second batch toggle ──
+function toggleSecondBatch(id) {
+  const panel = document.getElementById(id+'-second');
+  if (!panel) return;
+  const isOpening = panel.classList.contains('hidden');
+  panel.classList.toggle('hidden');
+
+  // 展開時，自動預選第二批號（排除已選的第一批）
+  if (isOpening) {
+    const cfg = (id === 'aoa-508') ? gm508Config : reagentConfig.find(c => c.id === id);
+    if (!cfg) return;
+    const firstLot = document.querySelector(`input[name="r-${id}"]:checked`)?.value || '';
+    const secondSelect = document.getElementById(id+'-second-lot');
+    if (secondSelect && cfg.batches) {
+      const candidate = cfg.batches.find(b => {
+        if (b.lot === firstLot || b.blocked) return false;
+        const s = calcBadge(b, cfg.needed).status;
+        return s !== 'expired' && s !== 'open_expired';
+      });
+      if (candidate) secondSelect.value = candidate.lot;
+    }
+  }
+}
+
+// ── 混批公式計算：firstVol 輸入時即時更新 secondVol + 警示 ──
+function onFirstVolInput(id) {
+  const cfg = reagentConfig.find(c => c.id === id);
+  const firstVolEl = document.getElementById(id + '-first-vol');
+  const secondVolEl = document.getElementById(id + '-second-vol');
+  const warnEl = document.getElementById(id + '-vol-warn');
+  const firstVol = parseFloat(firstVolEl?.value) || 0;
+  const needed = parseFloat(cfg?.needed) || 0;
+  const secondVol = parseFloat(Math.max(0, needed - firstVol).toFixed(1));
+  if (secondVolEl) secondVolEl.textContent = firstVol > 0 ? String(secondVol) : '—';
+  const selectedLot = document.querySelector(`input[name="r-${id}"]:checked`)?.value;
+  const firstBatch = cfg?.batches?.find(b => b.lot === selectedLot) ?? cfg?.batches?.[0];
+  const firstRem = firstBatch ? (firstBatch.remaining || 0) : 0;
+  const firstOver = firstVol > 0 && firstVol > firstRem;
+
+  const secondLotId = document.getElementById(id + '-second-lot')?.value;
+  const secondBatch = cfg?.batches?.find(b => b.lot === secondLotId);
+  const secondRem = secondBatch ? (secondBatch.remaining || 0) : 0;
+  const secondOver = secondVol > 0 && secondVol > secondRem;
+
+  const over = firstOver || secondOver;
+  const warnMsg = secondOver
+    ? `⚠ 第二批號剩餘 ${secondRem}mL 不足，請先登記新開瓶`
+    : '⚠ 超出第一批剩餘量';
+  if (warnEl) { warnEl.classList.toggle('hidden', !over); if (over) warnEl.textContent = warnMsg; }
+  if (firstVolEl) firstVolEl.classList.toggle('border-red-400', firstOver);
+  if (firstVolEl) firstVolEl.classList.toggle('ring-2', firstOver);
+  if (firstVolEl) firstVolEl.classList.toggle('ring-red-300', firstOver);
+}
+
+// ── GM508 expand / collapse ──
+function toggleGM508() {
+  const section = document.getElementById('gm508-section');
+  const icon    = document.getElementById('gm508-icon');
+  if (!section || !icon) return;
+  const isOpen  = !section.classList.contains('hidden');
+  section.classList.toggle('hidden', isOpen);
+  icon.innerHTML = isOpen
+    ? '<path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 9l-7 7-7-7"/>'
+    : '<path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M5 15l7-7 7 7"/>';
+}
+
+// ── Modal ──
+let _modalCardId = null;
+
+function openModal(r, cardId, preSelectLot) {
+  _modalCardId = cardId || null;
+  document.getElementById('modal-reagent').textContent = r;
+  const cfg = (cardId === 'aoa-508') ? gm508Config :
+              reagentConfig.find(c => c.id === cardId) ||
+              reagentConfig.find(c => c.name === r) || null;
+  const needed  = cfg?.needed || 0;
+  // 包含 open_expired 批號（開封逾期但廠商效期未到），讓用戶可選同批號開新瓶；過濾無未開封瓶的批號
+  const batches = cfg ? cfg.batches.filter(b => !b.blocked && calcBadge(b, needed).status !== 'expired' && (b.unopened > 0 || b.lot === preSelectLot)) : [];
+  // 預設選「最近到期但仍有效」的批號
+  const defaultBatch = batches.slice().sort((a, b) => {
+    const da = effectiveExpiry(a), db = effectiveExpiry(b);
+    return (da || '9999') < (db || '9999') ? -1 : 1;
+  })[0] || null;
+  const sel = document.getElementById('modal-lot-select');
+  sel.innerHTML = batches.map(b =>
+    `<option value="${b.lot}" data-expiry="${b.expiry||''}" data-vol="${b.bottleVol||0}">${b.lot}</option>`
+  ).join('') + '<option value="__new__">＋ 輸入新批號…</option>';
+  document.getElementById('modal-new-lot-wrap').classList.add('hidden');
+  const _expiryInp = document.getElementById('modal-expiry-date');
+  // 若有預選批號（replaceExpiredBottle 呼叫）優先套用，否則用預設
+  const targetLot = preSelectLot || defaultBatch?.lot || null;
+  const targetBatch = batches.find(b => b.lot === targetLot) || defaultBatch;
+  if (targetBatch) {
+    sel.value = targetBatch.lot;
+    _expiryInp.value = targetBatch.expiry || '';
+    _expiryInp.setAttribute('readonly', 'readonly');
+    _expiryInp.classList.add('bg-slate-100');
+  } else {
+    _expiryInp.value = '';
+    _expiryInp.removeAttribute('readonly');
+    _expiryInp.classList.remove('bg-slate-100');
+  }
+  const _d = new Date();
+  const todayStr = `${_d.getFullYear()}-${String(_d.getMonth()+1).padStart(2,'0')}-${String(_d.getDate()).padStart(2,'0')}`;
+  document.getElementById('modal-open-date').value = todayStr;
+  document.getElementById('modal-overlay').classList.remove('hidden');
+}
+
+function confirmOpenBottle() {
+  const sel    = document.getElementById('modal-lot-select');
+  const lotVal = sel.value;
+  if (!_modalCardId) { closeModal(); return; }
+
+  const cfg = (_modalCardId === 'aoa-508') ? gm508Config : reagentConfig.find(c => c.id === _modalCardId);
+  if (!cfg) { closeModal(); return; }
+
+  const _fmt = d => `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`;
+  const _today = new Date();
+  const _prod = PRODUCTS.find(p => p.id === cfg.id);
+  const _openDays = _prod?.openExpiryDays || 0;
+
+  if (lotVal === '__new__') {
+    // ── 新批號路徑 ──
+    const newLot    = document.getElementById('modal-new-lot-input')?.value.trim();
+    const expiryVal = document.getElementById('modal-expiry-date')?.value;
+    const openDateVal = document.getElementById('modal-open-date')?.value || _fmt(_today);
+    if (!newLot) { showToast('請輸入批號', 'warn'); return; }
+    if (!expiryVal) { showToast('請輸入效期', 'warn'); return; }
+    if (cfg.batches.find(b => b.lot === newLot)) { showToast('此批號已存在', 'warn'); return; }
+
+    let openExpiry = null;
+    if (_openDays > 0) {
+      const _exp = new Date(openDateVal);
+      _exp.setDate(_exp.getDate() + _openDays - 1);
+      openExpiry = _fmt(_exp);
+    }
+    const bottleVol = cfg.bottleVol || 0;
+    // 自動補建進貨記錄（確保 F5 後不消失）
+    const jinhuoId = `beipan-newlot-${cfg.id}-${newLot}-${Date.now()}`;
+
+    const newBatch = {
+      lot: newLot, expiry: expiryVal, openDate: openDateVal, openExpiry,
+      remaining: bottleVol, unopened: 0, bottleVol, blocked: false,
+      _manuallyOpened: 1, _isAutoLot: true, _autoJinhuoId: jinhuoId,
+    };
+    cfg.batches.unshift(newBatch);
+    const autoJinhuo = {
+      id: jinhuoId, productId: cfg.id, productName: cfg.name,
+      lotNumber: newLot, expiryDate: expiryVal,
+      receivedQty: 1, unit: '瓶',
+      receivedAt: new Date().toISOString(), qcStatus: 'approved', isVoided: false,
+      note: '備盤時手動開新批號，系統自動補登',
+    };
+    // 更新 localStorage 快取（供 F5 重建用）
+    try {
+      const cached = JSON.parse(localStorage.getItem('jinhuo-records') || '[]');
+      cached.unshift(autoJinhuo);
+      localStorage.setItem('jinhuo-records', JSON.stringify(cached));
+    } catch(e) {}
+    // 非同步寫入 Firestore（不卡 UI）
+    window._fb?.saveJinhuoRecord?.(autoJinhuo).catch(e => console.warn('[autoJinhuo]', e));
+
+  } else {
+    // ── 現有批號路徑 ──
+    const batch = cfg.batches.find(b => b.lot === lotVal);
+    if (!batch) { closeModal(); return; }
+    if ((batch.unopened || 0) <= 0) {
+      showToast('此批號已無未開封瓶可供開啟', 'warn');
+      closeModal(); return;
+    }
+    // ── v9b：判斷此次開瓶是否伴隨殘液作廢 ──
+    let _openWasExhaust = false;
+    const _badgeStatus = calcBadge(batch, cfg.needed)?.status;
+    if (_badgeStatus === 'open_expired' && (batch.remaining || 0) > 0) {
+      // 路徑 A：正常登記新開瓶，批號已開封逾期 → 自動作廢殘液
+      batch._exhaustedVol      = batch.remaining;
+      batch.remaining          = 0;
+      batch.markedExhausted    = true;
+      batch._exhaustedByExpiry = true;
+      _openWasExhaust          = true;
+      showToast(`原過期殘液 ${batch._exhaustedVol}mL 已自動作廢，新瓶開封成功 ✓`, 'ok', 5000);
+    } else if (batch._pendingTriggeredExhaust) {
+      // 路徑 B：紅色按鈕已先清零，橋接標記接力
+      _openWasExhaust = true;
+      delete batch._pendingTriggeredExhaust;
+    }
+    // ── Stack 備份舊開封日（綁定作廢紀錄，支援無限次取消還原）──
+    batch._prevDates = batch._prevDates || [];
+    batch._prevDates.push({ date: batch.openDate, exp: batch.openExpiry, triggeredExhaust: _openWasExhaust });
+
+    const openVol = batch.bottleVol || cfg.bottleVol || 0;
+    batch.unopened  -= 1;
+    batch.remaining  = parseFloat((batch.remaining + openVol).toFixed(1));
+    // v9c：新瓶已開，批號在物理上已復活，撕掉空瓶標籤（_exhaustedVol 保留供日誌使用）
+    if (_openWasExhaust) batch.markedExhausted = false;
+    batch._manuallyOpened = (batch._manuallyOpened || 0) + 1;
+    if (batch._calibratedFrom !== undefined) batch._calibratedFrom = parseFloat((batch._calibratedFrom + openVol).toFixed(1));
+    const openDateVal2 = document.getElementById('modal-open-date')?.value || _fmt(_today);
+    batch.openDate = openDateVal2;
+    if (_openDays > 0) {
+      const _exp = new Date(openDateVal2);
+      _exp.setDate(_exp.getDate() + _openDays - 1);
+      batch.openExpiry = _fmt(_exp);
+    }
+  }
+
+  // 重新渲染卡片（保留使用者已選批號與混批狀態）
+  const savedStateModal = getCardState(_modalCardId);
+  if (_modalCardId === 'aoa-508') {
+    const el = document.getElementById('card-aoa-508');
+    if (el) el.innerHTML = buildGM508HTML(savedStateModal);
+  } else {
+    const renderCfg = reagentConfig.find(c => c.id === _modalCardId);
+    const el = document.getElementById('card-' + _modalCardId);
+    if (renderCfg && el) el.innerHTML = buildBatchCardHTML(renderCfg, savedStateModal);
+  }
+
+  scheduleDraftSave();
+  closeModal();
+}
+
+function closeModal() {
+  document.getElementById('modal-overlay').classList.add('hidden');
+}
+
+function cancelOpenBottle(cardId, lot) {
+  const cfg = (cardId === 'aoa-508') ? gm508Config : reagentConfig.find(c => c.id === cardId);
+  if (!cfg) return;
+  const b = cfg.batches.find(x => x.lot === lot);
+  if (!b || (b._manuallyOpened || 0) <= 0) return;  // 防連擊
+
+  if (b._isAutoLot) {
+    // P4-2：新開瓶批號（本 session 手動輸入）→ Firebase 作廢 + 從記憶體移除
+    if (b._autoJinhuoId) {
+      window._fb?.saveJinhuoRecord?.({ id: b._autoJinhuoId, isVoided: true })
+        .catch(e => console.warn('[cancelOpenBottle] Firebase void 失敗', e));
+      try {
+        const cached = JSON.parse(localStorage.getItem('jinhuo-records') || '[]');
+        const idx = cached.findIndex(r => r.id === b._autoJinhuoId);
+        if (idx !== -1) { cached[idx].isVoided = true; localStorage.setItem('jinhuo-records', JSON.stringify(cached)); }
+      } catch(e) {}
+    }
+    cfg.batches = cfg.batches.filter(x => x.lot !== lot);
+    // 清空已刪批號的選取狀態，防止重建卡片時出現殭屍面板
+    const savedStateCancel = getCardState(cardId);
+    if (savedStateCancel.selectedLot === lot) {
+      savedStateCancel.selectedLot = null;
+      savedStateCancel.mixOpen = false;
+      savedStateCancel.firstVol = '';
+    }
+    if (cardId === 'aoa-508') {
+      const el = document.getElementById('card-aoa-508');
+      if (el) el.innerHTML = buildGM508HTML(savedStateCancel);
+    } else {
+      const el = document.getElementById('card-' + cardId);
+      if (el) el.innerHTML = buildBatchCardHTML(cfg, savedStateCancel);
+    }
+    onBatchSelect(cardId, 'none');
+    showToast('已取消並作廢新批號進貨記錄 ✓', 'ok');
+    scheduleDraftSave();
+    return;
+  }
+
+  const vol = b.bottleVol || cfg.bottleVol || 0;
+  b.unopened  = (b.unopened || 0) + 1;
+  b.remaining = parseFloat(Math.max(0, b.remaining - vol).toFixed(1));
+  b._manuallyOpened = Math.max(0, (b._manuallyOpened || 1) - 1);
+  if (b._calibratedFrom !== undefined) b._calibratedFrom = parseFloat(Math.max(0, b._calibratedFrom - vol).toFixed(1));
+  // v9b：Stack Pop — 精準還原開封日與廢液狀態
+  if (b._prevDates && b._prevDates.length > 0) {
+    const lastState = b._prevDates.pop();
+    b.openDate    = lastState.date;
+    b.openExpiry  = lastState.exp;
+    if (lastState.triggeredExhaust) {
+      b.remaining          = parseFloat((b.remaining + (b._exhaustedVol || 0)).toFixed(1));
+      b._exhaustedVol      = undefined;
+      b.markedExhausted    = false;
+      b._exhaustedByExpiry = false;
+    }
+  } else if (b.remaining === 0) {
+    b.openDate = null; b.openExpiry = null;
+  }
+
+  const savedStateCancel = getCardState(cardId);
+  if (cardId === 'aoa-508') {
+    const el = document.getElementById('card-aoa-508');
+    if (el) el.innerHTML = buildGM508HTML(savedStateCancel);
+  } else {
+    const el = document.getElementById('card-' + cardId);
+    if (el) el.innerHTML = buildBatchCardHTML(cfg, savedStateCancel);
+  }
+
+  const badge = calcBadge(b, cfg.needed);
+  onBatchSelect(cardId, badge.status);
+  scheduleDraftSave();
+}
+
+function toggleExhausted(cardId, lot) {
+  const cfg = (cardId === 'aoa-508') ? gm508Config : reagentConfig.find(c => c.id === cardId);
+  if (!cfg) return;
+  const batch = cfg.batches.find(b => b.lot === lot);
+  if (!batch) return;
+  if (!batch.markedExhausted) {
+    // 標記耗盡：保存原始 remaining，立刻歸零讓批號解鎖
+    batch._exhaustedVol  = batch.remaining;
+    batch.remaining      = 0;
+    batch.markedExhausted = true;
+    // 清空混批「第一批取用量」，避免從空瓶抽水
+    const firstVolInput = document.getElementById(cardId + '-first-vol');
+    if (firstVolInput && parseFloat(firstVolInput.value) > 0) {
+      firstVolInput.value = '';
+      onFirstVolInput(cardId);
+    }
+  } else {
+    // 復原：把 remaining 還回去，解除標記
+    batch.remaining       = batch._exhaustedVol || 0;
+    batch._exhaustedVol   = undefined;
+    batch.markedExhausted = false;
+    // v9b：清除因關閉 Modal 而殘留的橋接標記，保持狀態乾淨
+    delete batch._exhaustedByExpiry;
+    delete batch._pendingTriggeredExhaust;
+  }
+  const savedStateExhausted = getCardState(cardId);
+  if (cardId === 'aoa-508') {
+    const el = document.getElementById('card-aoa-508');
+    if (el) el.innerHTML = buildGM508HTML(savedStateExhausted);
+  } else {
+    const renderCfg = reagentConfig.find(c => c.id === cardId);
+    const el = document.getElementById('card-' + cardId);
+    if (renderCfg && el) el.innerHTML = buildBatchCardHTML(renderCfg, savedStateExhausted);
+  }
+  // 重新驗證 badge，確保丟棄殘液後缺量 Banner 即時更新
+  const badgeEx = calcBadge(batch, cfg.needed);
+  onBatchSelect(cardId, badgeEx.status);
+  scheduleDraftSave();
+}
+
+function replaceExpiredBottle(cardId, lot) {
+  // 開封逾期需開新品：標記開封瓶耗盡，重新渲染卡片，再開啟 Modal 預選同批號開新瓶
+  const cfg = (cardId === 'aoa-508') ? gm508Config : reagentConfig.find(c => c.id === cardId);
+  if (!cfg) return;
+  const batch = cfg.batches.find(b => b.lot === lot);
+  if (!batch) return;
+  if (!batch.markedExhausted) {
+    batch._exhaustedVol            = batch.remaining;
+    batch.remaining                = 0;
+    batch.markedExhausted          = true;
+    batch._exhaustedByExpiry       = true;
+    batch._pendingTriggeredExhaust = true;  // 橋接：告知 confirmOpenBottle 此次有殘液作廢
+  }
+  const savedStateReplace = getCardState(cardId);
+  if (cardId === 'aoa-508') {
+    const el = document.getElementById('card-aoa-508');
+    if (el) el.innerHTML = buildGM508HTML(savedStateReplace);
+  } else {
+    const renderCfg = reagentConfig.find(c => c.id === cardId);
+    const el = document.getElementById('card-' + cardId);
+    if (renderCfg && el) el.innerHTML = buildBatchCardHTML(renderCfg, savedStateReplace);
+  }
+  openModal(cfg.name, cardId, lot);
+  scheduleDraftSave();
+}
+
+function injectTestBatches() {
+  const _fmt = d => `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`;
+  const _add = (n) => { const d = new Date(); d.setDate(d.getDate() + n); return _fmt(d); };
+  const givf = reagentConfig.find(c => c.id === 'givf');
+  if (givf) {
+    givf.needed = 80;          // 測試用：調高需用量觀察警示邏輯
+    givf._testNeeded = true;   // 防止 recalcAllNeeded 覆蓋
+    givf.batches = [
+      { lot:'A-今天到期',  expiry:_add(0),   remaining:30, unopened:0, bottleVol:60, blocked:false },
+      { lot:'B-明天到期',  expiry:_add(1),   remaining:30, unopened:0, bottleVol:60, blocked:false },
+      { lot:'C-開封過期',  expiry:_add(180), openDate:_add(-8), openExpiry:_add(-1), remaining:45, unopened:5, bottleVol:60, blocked:false },
+      { lot:'D-正常批號',  expiry:_add(180), remaining:30, unopened:1, bottleVol:60, blocked:false },
+    ];
+  }
+  // 在頁面頂端插入測試模式 banner
+  const banner = document.createElement('div');
+  banner.style.cssText = 'position:fixed;top:0;left:0;right:0;z-index:9999;background:#f59e0b;color:#fff;text-align:center;padding:6px;font-size:13px;font-weight:600;';
+  banner.textContent = '🧪 測試模式 — 資料為假批號，F5 可清除';
+  document.body.prepend(banner);
+}
+
+// 測試模式專用：繞過 Firebase，DOMContentLoaded 就直接注射
+document.addEventListener('DOMContentLoaded', function() {
+  if (localStorage.getItem('__beipan_test__') !== '1') return;
+  localStorage.removeItem('__beipan_test__');
+  injectTestBatches();
+  buildAllBatchCards();
+});
+
+function onLotChange() {
+  const sel       = document.getElementById('modal-lot-select');
+  const newWrap   = document.getElementById('modal-new-lot-wrap');
+  const expiryInp = document.getElementById('modal-expiry-date');
+  if (sel.value === '__new__') {
+    newWrap.classList.remove('hidden');
+    expiryInp.value = '';
+    expiryInp.removeAttribute('readonly');
+    expiryInp.classList.remove('bg-slate-100');
+  } else {
+    newWrap.classList.add('hidden');
+    const opt = sel.options[sel.selectedIndex];
+    expiryInp.value = opt.dataset.expiry || '';
+    expiryInp.setAttribute('readonly', 'readonly');
+    expiryInp.classList.add('bg-slate-100');
+  }
+}
+
+// ── GIVF 盤子表格 ──
+const DEFAULT_GIVF_DISHES = [
+  { key:'opu',     name:'OPU',       plan:0,   unit:'盤' },
+  { key:'de',      name:'De',        plan:0,   unit:'盤' },
+  { key:'spindle', name:'Spindle',   plan:0,   unit:'盤' },
+  { key:'te',      name:'TE',        plan:0,   unit:'盤' },
+  { key:'aoa_ci',  name:'AOA 弘優',  plan:0,   unit:'盤' },
+  { key:'aoa508',  name:'AOA 508',   plan:0,   unit:'盤' },
+  { key:'coc',     name:'COC',       plan:0,   unit:'盤' },
+  { key:'sperm',   name:'精蟲',      plan:0,   unit:'台' },
+  { key:'givf_ph', name:'Gx-IVF pH', plan:0,   unit:'盤' },
+  { key:'givf_x',  name:'多配 (mL)', plan:0,   unit:'mL', calc:true, extraTarget:'givf' },
+];
+let givfDishes = DEFAULT_GIVF_DISHES;
+
+// 加入 spindle 盤之前的盤序。舊快照/舊草稿的 givf 是「依序陣列」且沒有 givfKeys，用這份對回盤名
+const LEGACY_GIVF_KEYS = ['opu','de','te','aoa_ci','aoa508','coc','sperm','givf_ph','givf_x'];
+// 把依序存的 givf 陣列對回目前 givfDishes 的 index（找不到回 -1）。
+// 新資料帶 givfKeys；舊資料長度剛好等於舊盤序就用舊盤序；其餘情況維持原本的 index 對應
+function resolveGivfIndexes(savedKeys, savedLen) {
+  const keys = (Array.isArray(savedKeys) && savedKeys.length === savedLen) ? savedKeys
+    : (savedLen === LEGACY_GIVF_KEYS.length ? LEGACY_GIVF_KEYS : null);
+  return Array.from({ length: savedLen }, (_, i) =>
+    keys ? givfDishes.findIndex(d => d.key === keys[i]) : i);
+}
+
+function buildGivfTable() {
+  const tbody = document.getElementById('givf-dish-body');
+  tbody.innerHTML = '';
+  givfDishes.forEach((d, i) => {
+    const tr = document.createElement('tr');
+    tr.id = 'givf-row-' + i;
+    tr.className = 'hover:bg-slate-50 transition-colors border-b border-slate-50';
+    const planDisplay = d.unit === 'mL' ? d.plan.toFixed(1) + ' mL' : d.plan;
+    const step = d.unit === 'mL' ? '0.1' : '1';
+    tr.innerHTML = `
+      <td class="pl-4 py-2.5 text-sm font-medium text-slate-700">${d.name}</td>
+      <td class="px-3 py-2.5 text-center text-sm text-slate-500 tabular">
+        ${d.calc ? '<span class="text-xs text-slate-300 mr-0.5">(估)</span>' : ''}${planDisplay}
+      </td>
+      <td class="px-3 pr-4 py-2.5 text-center">
+        <div>
+          <span class="inline-flex items-center gap-1">
+            <input type="number" value="${d.plan}" min="0" max="999" step="${step}"
+              class="w-16 text-center text-sm border border-slate-200 rounded-lg px-1 py-1 tabular focus:outline-none focus:ring-2 focus:ring-primary"
+              oninput="checkGivfDiff(this,${d.plan},${i})">
+            ${d.unit === 'mL' ? '<span class="text-xs text-slate-400">mL</span>' : ''}
+          </span>
+        </div>
+      </td>`;
+    tbody.appendChild(tr);
+  });
+}
+
+function checkGivfDiff(input, plan, i) {
+  const diff    = parseFloat(input.value || 0) - plan;
+  const hasDiff = Math.abs(diff) > 0.01;
+  const tr = document.getElementById('givf-row-' + i);
+  tr.classList.toggle('row-diff', hasDiff);
+  input.classList.toggle('border-red-300', hasDiff);
+  recalcAllNeeded();
+}
+
+// ── 胚胎矩陣（H5GT 左、GxTL 右） ──
+// 這份保底陣列的品項/順序需跟 gupan.html 的 DEFAULT_MATRIX_DISHES 保持一致，避免兩頁同時連不上 dish_config 時矩陣列數對不上
+const DEFAULT_MATRIX_DISHES = [
+  { key:'geri_szu', name:'Geri-受精',   h5gt:0,   gxtl:0   },
+  { key:'d0',       name:'D0',          h5gt:0,   gxtl:0   },
+  { key:'bx',       name:'Bx',          h5gt:0,   gxtl:0,  note:'*不PGS者 ≥5# 須備' },
+  { key:'tb',       name:'TB',          h5gt:0,   gxtl:0   },
+  { key:'glue',     name:'Glue',        h5gt:0,   gxtl:0   },
+  { key:'geri_fbt', name:'Geri-FBT',    h5gt:0,   gxtl:0   },
+  { key:'ph',       name:'pH 盤',       h5gt:0,   gxtl:0   },
+  { key:'multi',    name:'多配 (mL)',   h5gt:0,   gxtl:0,   isMl:true },
+];
+let matrixDishes = DEFAULT_MATRIX_DISHES;
+
+// dish_config 只覆寫盤子的「名稱/單位/備註」等身份資料，plan/h5gt/gxtl 一律從 0 開始
+// （分類 matrix 但 key='glue' 的項目不進這個陣列，Glue 走獨立卡片）
+async function resolveDishLists() {
+  try {
+    const rows = await window._fb?.getDishConfig?.();
+    if (!rows || !rows.length) return; // 空集合／讀取失敗：維持程式內建預設
+    const givfRows = rows.filter(r => r.category === 'givf' && r.active !== false);
+    const matrixRows = rows.filter(r => r.category === 'matrix' && r.active !== false && r.id !== 'glue');
+    if (givfRows.length) {
+      givfDishes = givfRows.map(r => {
+        const def = DEFAULT_GIVF_DISHES.find(d => d.key === r.id);
+        return { key: r.id, name: r.name, unit: r.unit, plan: 0,
+                 calc: def?.calc, extraTarget: def?.extraTarget };
+      });
+    }
+    if (matrixRows.length) {
+      matrixDishes = matrixRows.map(r => ({
+        key: r.id, name: r.name, note: r.note || undefined, isMl: r.unit === 'mL', h5gt: 0, gxtl: 0,
+      }));
+    }
+  } catch (e) {
+    console.warn('[resolveDishLists] 讀取 dish_config 失敗，使用程式內建預設', e);
+  }
+}
+
+// 備盤「盤數→mL」消耗公式：REAGENT_FORMULAS[reagentId] = { fixed, coefs:{dishKey:coef} }
+// 讀不到（或某試劑沒設定）就用 recalcAllNeeded() 裡的程式內建係數 fallback，行為不變
+let REAGENT_FORMULAS = {};
+async function resolveReagentFormulas() {
+  try {
+    const rows = await window._fb?.getReagentFormulaConfig?.();
+    if (!rows || !rows.length) return;
+    REAGENT_FORMULAS = Object.fromEntries(rows.map(r => [r.id, r]));
+  } catch (e) {
+    console.warn('[resolveReagentFormulas] 讀取 reagent_formula_config 失敗，使用程式內建預設', e);
+  }
+}
+
+function cellCls(val, side) {
+  if (val === null) return 'cell-na text-slate-300';
+  return side === 'h5gt' ? 'cell-h5gt' : 'cell-gxtl';
+}
+
+function buildMatrixTable() {
+  const tbody = document.getElementById('matrix-dish-body');
+  tbody.innerHTML = '';
+  matrixDishes.forEach((d, i) => {
+    const tr = document.createElement('tr');
+    tr.id = 'mrow-' + i;
+    tr.className = 'border-b border-slate-50';
+
+    let nameHtml = d.name;
+    if (d.note) nameHtml += `<div class="text-xs text-slate-400 mt-0.5">${d.note}</div>`;
+
+    const planH = d.h5gt !== null ? (d.isMl ? d.h5gt.toFixed(1) : d.h5gt) : '—';
+    const planG = d.gxtl !== null ? (d.isMl ? d.gxtl.toFixed(1) : d.gxtl) : '—';
+
+    const makeInput = (val, side, isMl = false) => {
+      if (val === null) return `<td class="px-2 py-2.5 text-center ${cellCls(null,side)}">—</td>`;
+      const step     = isMl ? '0.1' : '1';
+      const width    = isMl ? 'w-16' : 'w-12';
+      const unitHtml = isMl ? '<span class="text-xs text-slate-400 ml-0.5">mL</span>' : '';
+      const diffFn   = isMl ? `checkMatrixDiffMl(this,${val},'${side}')` : `checkMatrixDiff(this,${val})`;
+      return `<td class="px-2 py-2.5 text-center ${cellCls(val,side)}">
+        <div>
+          <span class="inline-flex items-center gap-0.5">
+            <input type="number" value="${val}" min="0" max="999" step="${step}"
+              class="${width} text-center text-sm border border-white/60 rounded-lg px-1 py-1 tabular focus:outline-none focus:ring-2 focus:ring-primary"
+              style="background:rgba(255,255,255,0.7)"
+              oninput="${diffFn}">
+            ${unitHtml}
+          </span>
+        </div>
+      </td>`;
+    };
+
+    tr.innerHTML = `
+      <td class="pl-4 py-2.5 text-sm font-medium text-slate-700">${nameHtml}</td>
+      <td class="px-2 py-2.5 text-center text-xs text-slate-400 tabular ${cellCls(d.h5gt,'h5gt')}">${planH}</td>
+      ${makeInput(d.h5gt,'h5gt', d.isMl)}
+      <td class="px-2 py-2.5 text-center text-xs text-slate-400 tabular ${cellCls(d.gxtl,'gxtl')}">${planG}</td>
+      ${makeInput(d.gxtl,'gxtl', d.isMl)}
+    `;
+    tbody.appendChild(tr);
+  });
+}
+
+function checkMatrixDiff(input, plan) {
+  const hasDiff = ((parseInt(input.value) || 0) - plan) !== 0;
+  input.classList.toggle('border-red-300', hasDiff);
+  input.classList.toggle('ring-1', hasDiff);
+  input.classList.toggle('ring-red-200', hasDiff);
+  recalcAllNeeded();
+}
+
+function checkMatrixDiffMl(input, plan, side) {
+  const hasDiff = Math.abs((parseFloat(input.value) || 0) - plan) > 0.01;
+  input.classList.toggle('border-red-300', hasDiff);
+  input.classList.toggle('ring-1', hasDiff);
+  input.classList.toggle('ring-red-200', hasDiff);
+  recalcAllNeeded();
+}
+
+function checkSimpleDiff(input, plan, rowId) {
+  const hasDiff = ((parseInt(input.value) || 0) - plan) !== 0;
+  const tr = document.getElementById(rowId);
+  tr.classList.toggle('row-diff', hasDiff);
+  recalcAllNeeded();
+  input.classList.toggle('border-red-300', hasDiff);
+}
+
+// ── Bulk card builder (Oil / HEPES) ──
+function buildBulkCard(cfg) {
+  return `
+<div class="bg-white rounded-xl border border-slate-200 overflow-hidden">
+  <div class="px-4 py-2.5 bg-slate-50 border-b border-slate-100">
+    <span class="text-xs font-heading font-semibold text-slate-600 uppercase tracking-wide">${cfg.name}</span>
+  </div>
+  <div class="px-4 py-3">
+    <div class="grid grid-cols-2 gap-3 mb-3">
+      <div class="bg-slate-50 rounded-lg px-3 py-2.5">
+        <div class="text-xs text-slate-400 mb-1">待分裝（估盤）</div>
+        <div class="text-xl font-bold tabular text-slate-700" id="bulk-planbig-${cfg.id}">
+          ${cfg.planBig} <span class="text-sm font-normal text-slate-400">${cfg.bigUnit}</span>
+        </div>
+      </div>
+      <div>
+        <div class="text-xs text-slate-400 mb-1">今日開封（庫存扣除）</div>
+        <span class="inline-flex items-center gap-1">
+          <input type="number" id="bulk-small-${cfg.id}" value="${cfg.planSmall}" min="0" max="99"
+            class="w-16 text-center text-xl font-bold border border-slate-200 rounded-lg px-1 py-1 tabular focus:outline-none focus:ring-2 focus:ring-primary">
+          <span class="text-sm text-slate-400">${cfg.smallUnit}</span>
+        </span>
+      </div>
+    </div>
+    <div>
+      <label class="text-xs text-slate-400">今日批號（選填）</label>
+      <input type="text" id="bulk-lot-${cfg.id}" placeholder="例：OIL-20240501"
+        class="mt-1 w-full text-sm border border-slate-200 rounded-lg px-3 py-1.5 focus:outline-none focus:ring-2 focus:ring-primary placeholder-slate-300 font-mono">
+    </div>
+  </div>
+</div>`;
+}
+
+function buildAllBulkCards() {
+  const container = document.getElementById('bulk-reagent-section');
+  if (!container) return;
+  container.innerHTML = '';
+  bulkReagents.forEach(cfg => container.insertAdjacentHTML('beforeend', buildBulkCard(cfg)));
+}
+
+// 只更新「待分裝（估盤）」顯示數字，不重建卡片、不觸碰使用者已輸入的
+// 「今日開封」「今日批號」欄位——呼應 givf 表格刷新時「不觸碰使用者輸入」的作法。
+// 修正：切換瀏覽器分頁再切回來時（visibilitychange → refreshGupanData），
+// 原本呼叫 buildAllBulkCards() 會整卡重建，把使用者剛輸入的 Oil / HEPES 今日開封數量洗掉。
+function updateBulkPlanDisplay() {
+  bulkReagents.forEach(cfg => {
+    const el = document.getElementById('bulk-planbig-' + cfg.id);
+    if (el) el.innerHTML = `${cfg.planBig} <span class="text-sm font-normal text-slate-400">${cfg.bigUnit}</span>`;
+  });
+}
+
+// ── 今日需用：依盤數 × 每盤用量全算 ──
+function recalcAllNeeded() {
+  // 讀 GIVF 列實際值（備盤欄位預填值，清空代表使用者明確選 0）
+  function givfVal(i) {
+    const inp = document.querySelector('#givf-row-' + i + ' input[type="number"]');
+    return inp && inp.value !== '' ? (parseFloat(inp.value) || 0) : 0;
+  }
+  // 讀矩陣 H5GT / GxTL 值（同上，清空 = 0）
+  function mxH5(i) {
+    const inp = document.querySelector('#mrow-' + i + ' .cell-h5gt input');
+    return inp && inp.value !== '' ? (parseFloat(inp.value) || 0) : 0;
+  }
+  function mxGx(i) {
+    const inp = document.querySelector('#mrow-' + i + ' .cell-gxtl input');
+    return inp && inp.value !== '' ? (parseFloat(inp.value) || 0) : 0;
+  }
+
+  // 依 key 查值（取代原本的陣列位置索引，dish_config 順序改變也不會錯位）
+  function givfByKey(key) {
+    const idx = givfDishes.findIndex(d => d.key === key);
+    return idx >= 0 ? givfVal(idx) : 0;
+  }
+  function h5ByKey(key) {
+    const idx = matrixDishes.findIndex(d => d.key === key);
+    return idx >= 0 ? mxH5(idx) : 0;
+  }
+  function gxByKey(key) {
+    const idx = matrixDishes.findIndex(d => d.key === key);
+    return idx >= 0 ? mxGx(idx) : 0;
+  }
+
+  const opu = givfByKey('opu'), de = givfByKey('de'), te = givfByKey('te'),
+        aoaCi = givfByKey('aoa_ci'), aoa508 = givfByKey('aoa508'), coc = givfByKey('coc'),
+        spermTai = givfByKey('sperm'), givfPh = givfByKey('givf_ph'), givfMulti = givfByKey('givf_x');
+
+  // Glue 獨立卡片
+  const glueInp = document.getElementById('glue-plan-input');
+  const gluePanCount = (glueInp && glueInp.value !== '') ? (parseFloat(glueInp.value) || 0) : 0;
+
+  // formula = { fixed, coefs:{dishKey:coef} }；REAGENT_FORMULAS 讀不到該試劑時用程式內建預設（跟現行公式完全一致）
+  function applyFormula(formula, valFn) {
+    let sum = formula.fixed || 0;
+    Object.entries(formula.coefs || {}).forEach(([k, coef]) => { sum += valFn(k) * (coef || 0); });
+    return sum;
+  }
+
+  // ── Gx-IVF: OPU×3 + (De+TE+AOA弘優+AOA508+COC)×0.6 + 精蟲台×0.7 + Gx-IVF pH×1 + 多配mL ──
+  const givfFormula = REAGENT_FORMULAS['givf'] || { fixed: 0, coefs: {
+    opu: 3, de: 0.6, spindle: 0.05, te: 0.6, aoa_ci: 0.6, aoa508: 0.6, coc: 0.6, sperm: 0.7, givf_ph: 1, givf_x: 1,
+  }};
+  const givfNeeded = applyFormula(givfFormula, givfByKey);
+  const givfCfg = reagentConfig.find(c => c.id === 'givf');
+  if (givfCfg) {
+    const gc = givfFormula.coefs || {};
+    const opuPart = opu * (gc.opu || 0);
+    const spermPart = spermTai * (gc.sperm || 0);
+    givfCfg._breakdown = { opu: opuPart, sperm: parseFloat(spermPart.toFixed(1)),
+      other: parseFloat((givfNeeded - opuPart - spermPart).toFixed(1)) };
+  }
+
+  // ── AOA 弘優 CI: 盤數 × 0.3 mL ──
+  const aoaCiFormula = REAGENT_FORMULAS['aoa-ci'] || { fixed: 0, coefs: { aoa_ci: 0.3 } };
+  const aoaCiNeeded = applyFormula(aoaCiFormula, givfByKey);
+
+  // ── AOA 明美 GM508: 盤數 × 0.3 mL ──
+  const aoa508Formula = REAGENT_FORMULAS['aoa-508'] || { fixed: 0, coefs: { aoa508: 0.3 } };
+  const aoa508Needed = applyFormula(aoa508Formula, givfByKey);
+
+  // ── H5GT: (D0+Bx+TB+Geri受精+GeriFBT)×0.4 + pH×1 + 多配mL ──
+  const h5gtFormula = REAGENT_FORMULAS['h5gt'] || { fixed: 0, coefs: {
+    d0: 0.4, bx: 0.4, tb: 0.4, geri_szu: 0.4, geri_fbt: 0.4, ph: 1, multi: 1,
+  }};
+  const h5gtNeeded = applyFormula(h5gtFormula, h5ByKey);
+
+  // ── GxTL: (D0+Bx+TB+Geri受精+GeriFBT)×0.4 + pH×1 + 多配mL ──
+  const gxtlFormula = REAGENT_FORMULAS['gxtl'] || { fixed: 0, coefs: {
+    d0: 0.4, bx: 0.4, tb: 0.4, geri_szu: 0.4, geri_fbt: 0.4, ph: 1, multi: 1,
+  }};
+  const gxTLNeeded = applyFormula(gxtlFormula, gxByKey);
+
+  // ── EmbryoGlue: Glue盤 × 0.9 mL ──
+  const glueFormula = REAGENT_FORMULAS['glue'] || { fixed: 0, coefs: { glue: 0.9 } };
+  const glueNeeded = applyFormula(glueFormula, (k) => (k === 'glue' ? gluePanCount : 0));
+
+  function setNeeded(cfgId, val) {
+    const cfg = reagentConfig.find(c => c.id === cfgId);
+    if (!cfg) return;
+    if (cfg._testNeeded) return;  // 測試模式鎖定，跳過覆蓋
+    cfg.needed = parseFloat(Math.max(0, val).toFixed(1));
+    const el = document.getElementById('card-' + cfgId);
+    if (el) {
+      const savedState = getCardState(cfgId);
+      el.innerHTML = buildBatchCardHTML(cfg, savedState);
+    }
+  }
+
+  gm508Config.needed = parseFloat(Math.max(0, aoa508Needed).toFixed(1));
+  const gm508CardEl = document.getElementById('card-aoa-508');
+  if (gm508CardEl) {
+    const gm508State = getCardState('aoa-508');
+    gm508CardEl.innerHTML = buildGM508HTML(gm508State);
+  }
+
+  setNeeded('givf', givfNeeded);
+  setNeeded('aoa-ci', aoaCiNeeded);
+  setNeeded('h5gt', h5gtNeeded);
+  setNeeded('gxtl', gxTLNeeded);
+  setNeeded('glue', glueNeeded);
+}
+
+// ── submitBeipan：儲存備盤結果到 localStorage ──
+async function submitBeipan() {
+  // 防止重複送出（今日已鎖定 或 正在送出中）
+  if (window._beipanLocked) {
+    showToast('今日備盤已送出，無法重複送出', 'warn');
+    return;
+  }
+  if (window._beipanSubmitting) return;
+  window._beipanSubmitting = true;
+
+  const staff1 = document.getElementById('beipan-staff-1')?.value || '';
+  const staff2 = document.getElementById('beipan-staff-2')?.value || '';
+  if (!staff1 || !staff2) {
+    window._beipanSubmitting = false;
+    window.scrollTo({ top:0, behavior:'smooth' });
+    showToast('請選擇兩位備盤人員', 'warn');
+    return;
+  }
+
+  // 批號必填驗證：需用量 > 0 的品項必須選擇批號
+  for (const cfg of [...reagentConfig, gm508Config]) {
+    if ((cfg.needed || 0) > 0 && cfg.batches && cfg.batches.filter(b => !b.blocked && calcBadge(b, cfg.needed).status !== 'expired' && calcBadge(b, cfg.needed).status !== 'open_expired').length > 0) {
+      const selectedLot = document.querySelector(`input[name="r-${cfg.id}"]:checked`)?.value;
+      if (!selectedLot) {
+        window._beipanSubmitting = false;
+        showToast(`請為「${cfg.name}」選擇批號`, 'warn');
+        const cardEl = document.getElementById('card-' + cfg.id);
+        if (cardEl) {
+          cardEl.scrollIntoView({ behavior:'smooth', block:'center' });
+          cardEl.classList.add('ring-2', 'ring-red-400', 'ring-offset-1');
+          setTimeout(() => cardEl.classList.remove('ring-2', 'ring-red-400', 'ring-offset-1'), 2500);
+        }
+        return;
+      }
+    }
+  }
+
+  const operator = (staff2 && staff2 !== staff1) ? `${staff1}+${staff2}` : staff1;
+  // 混批第二批號驗證：第二批號未開封屬於真實阻擋（不同於帳面誤差的 Soft Warning）
+  for (const cfg of [...reagentConfig, gm508Config]) {
+    const panel = document.getElementById(cfg.id + '-second');
+    if (!panel || panel.classList.contains('hidden')) continue;
+    const fv = parseFloat(document.getElementById(cfg.id + '-first-vol')?.value);
+    if (isNaN(fv) || fv <= 0) continue;
+    const secondLotId = document.getElementById(cfg.id + '-second-lot')?.value;
+    const secondBatch = cfg.batches.find(b => b.lot === secondLotId);
+    const secondVol = parseFloat(Math.max(0, cfg.needed - fv).toFixed(1));
+    if (secondVol > 0 && (!secondBatch || secondBatch.remaining < secondVol)) {
+      const rem = secondBatch?.remaining ?? 0;
+      showToast(`${cfg.name} 第二批號「${secondLotId}」剩餘 ${rem}mL，不足 ${secondVol}mL，請先登記新開瓶`, 'warn');
+      window._beipanSubmitting = false;
+      return;
+    }
+  }
+
+  // 使用本地時區產生日期字串（toISOString 是 UTC，台灣早上 8 點前會拿到昨天的日期）
+  const _now = new Date();
+  const dateStr = `${_now.getFullYear()}-${String(_now.getMonth()+1).padStart(2,'0')}-${String(_now.getDate()).padStart(2,'0')}`;
+  const now = _now.toISOString();
+
+  const logEntries = [];
+  const updatedBatches = [];
+
+  // P4-3：提交前快照，Firebase 失敗時可回滾，避免雙重扣除
+  const _batchSnapshot = new Map();
+  for (const c of [...reagentConfig, gm508Config]) {
+    _batchSnapshot.set(c.id, c.batches.map(b => ({ lot: b.lot, remaining: b.remaining, unopened: b.unopened, _manuallyOpened: b._manuallyOpened })));
+  }
+
+  // ── 前置迴圈：所有有 _calibratedFrom 的批次，不論有無被選中備盤，都先寫入校正日誌
+  // 必須在扣除迴圈之前處理，否則若批次未進入 orderedBatches 校正紀錄會靜默遺失
+  [...reagentConfig, gm508Config].forEach(cfg => {
+    (cfg.batches || []).forEach(batch => {
+      if (batch._calibratedFrom === undefined) return;
+      // v9c：把 _exhaustedVol 加回 remaining，才能與 _calibratedFrom 公平比較
+      // 若當次有自動作廢殘液，_calibratedFrom 已連動位移，_exhaustedVol 那段需加回來消除誤差
+      const actualCurrentVol = batch.remaining + (batch._exhaustedVol || 0);
+      const diff = actualCurrentVol - batch._calibratedFrom;
+      if (Math.abs(diff) <= 0.01) return;
+      logEntries.push({
+        source: 'beipan', action: 'adjust',
+        productId: cfg.id, productName: cfg.name,
+        lotNumber: batch.lot,
+        expiryDate: batch.expiry || null,
+        openExpiryDate: batch.openExpiry || null,
+        qtyDelta: diff, unit: 'mL',
+        bottlesOpened: 0, operator,
+        note: `備盤前殘液校正：${batch._calibratedFrom.toFixed(1)}mL → ${batch.remaining.toFixed(1)}mL`,
+      });
+    });
+  });
+
+  [...reagentConfig, gm508Config].forEach(cfg => {
+    let needed = parseFloat(cfg.needed) || 0;
+
+    // needed=0 時仍需檢查是否有手動開瓶或報廢動作，有的話必須寫入日誌
+    const hasManualOps = cfg.batches.some(b => (b._manuallyOpened || 0) > 0 || b.markedExhausted);
+    if (needed <= 0 && !hasManualOps) {
+      // 修正幽靈瓶：存所有非封鎖批號的完整狀態，避免 selectedLot: null 導致次日從進貨紀錄腦補數量
+      const _userPickedLot = document.querySelector(`input[name="r-${cfg.id}"]:checked`)?.value || null;
+      cfg.batches.filter(b => !b.blocked).forEach(batch => {
+        updatedBatches.push({
+          reagentId: cfg.id, reagentName: cfg.name,
+          selectedLot: batch.lot,
+          isUserSelected: batch.lot === _userPickedLot,
+          remaining: batch.remaining ?? 0, unopened: batch.unopened ?? 0,
+          bottlesOpened: 0, usedQty: 0,
+          bottleVol: batch.bottleVol || 0,
+          expiryDate: batch.expiry || null,
+          openExpiryDate: batch.openExpiry || null,
+          openDate: batch.openDate || null,
+        });
+      });
+      return;
+    }
+
+    // 找出使用者選取的主要批號（via radio value）
+    const selectedLot = document.querySelector(`input[name="r-${cfg.id}"]:checked`)?.value;
+
+    // P0-1：包含所有未 blocked 批號（含過期），確保快照完整，選取批號排第一
+    const orderedBatches = cfg.batches
+      .filter(b => !b.blocked)
+      .sort((a, b) => a.lot === selectedLot ? -1 : b.lot === selectedLot ? 1 : 0);
+
+    // 讀取混批備註（若面板展開且有填寫）
+    const _secondPanel = document.getElementById(cfg.id + '-second');
+    const _mixNote = (_secondPanel && !_secondPanel.classList.contains('hidden'))
+      ? (document.getElementById(cfg.id + '-second-note')?.value?.trim() || '')
+      : '';
+    // 混批手動取用量（選填）— 若有填寫，改用精確兩批模式（禁止 cascade）
+    const _firstVolRaw = (_secondPanel && !_secondPanel.classList.contains('hidden'))
+      ? parseFloat(document.getElementById(cfg.id + '-first-vol')?.value) : NaN;
+    // P0-1：>= 0 讓 firstVol=0 也觸發精確模式（阻止 cascade fallback）
+    const _useManualVol = !isNaN(_firstVolRaw) && _firstVolRaw >= 0;
+    const _secondLotId = (_useManualVol && _secondPanel && !_secondPanel.classList.contains('hidden'))
+      ? (document.getElementById(cfg.id + '-second-lot')?.value || '') : '';
+    let _isFirstBatch = true;
+
+    for (const batch of orderedBatches) {
+      const isSelectedFirst  = (batch.lot === selectedLot);
+      const isSelectedSecond = _useManualVol && !!_secondLotId
+                               && batch.lot === _secondLotId && !isSelectedFirst;
+      const isSelected = isSelectedFirst || isSelectedSecond;
+
+      let rem = batch.remaining;
+      let unop = batch.unopened;
+      let opened = batch._manuallyOpened || 0;
+      batch._manuallyOpened = 0;
+
+      let deduct = 0;
+      if (isSelected) {
+        if (_useManualVol) {
+          if (isSelectedFirst)  deduct = parseFloat(_firstVolRaw.toFixed(1));
+          if (isSelectedSecond) deduct = parseFloat(Math.min(needed, rem).toFixed(1));
+        } else {
+          if (isSelectedFirst) deduct = parseFloat(Math.min(needed, rem).toFixed(1));
+        }
+      }
+      const newRem = parseFloat(Math.max(0, rem - deduct).toFixed(1));
+      if (deduct > 0) needed = parseFloat(Math.max(0, needed - deduct).toFixed(1));
+
+      if (deduct > 0 || opened > 0) {
+        const _baseNote = opened > 0
+          ? `[${batch.lot}] 扣除 ${deduct}mL（開 ${opened} 瓶新）；剩餘 ${newRem}mL，未開 ${unop} 瓶`
+          : `[${batch.lot}] 扣除 ${deduct}mL；剩餘 ${newRem}mL，未開 ${unop} 瓶`;
+        const _fullNote = (_isFirstBatch && _mixNote)
+          ? `${_baseNote}；混批備註：${_mixNote}`
+          : _baseNote;
+        _isFirstBatch = false;
+        logEntries.push({
+          source: 'beipan', action: 'beipan',
+          productId: cfg.id, productName: cfg.name,
+          lotNumber: batch.lot,
+          expiryDate: batch.expiry || null,
+          openExpiryDate: batch.openExpiry || null,
+          qtyDelta: -deduct, unit: 'mL',
+          bottlesOpened: opened,
+          operator,
+          note: _fullNote,
+        });
+      }
+
+      // v9c：discardVol 直接讀 _exhaustedVol，不看 markedExhausted（開新瓶後標籤已被清除）
+      const discardVol = batch._exhaustedVol || 0;
+      if (discardVol > 0) {
+        logEntries.push({
+          source: 'beipan', action: 'discard',
+          productId: cfg.id, productName: cfg.name,
+          lotNumber: batch.lot,
+          expiryDate: batch.expiry || null,
+          openExpiryDate: batch.openExpiry || null,
+          qtyDelta: -discardVol, unit: 'mL',
+          bottlesOpened: 0, operator,
+          note: `標記耗盡：殘液 ${discardVol} mL 報廢`,
+        });
+      }
+
+      // v9c：絕對信任數學計算，不再以 discardVol > 0 強制歸零
+      const finalRem = newRem;
+      updatedBatches.push({
+        reagentId: cfg.id, reagentName: cfg.name,
+        selectedLot: batch.lot,
+        isUserSelected: isSelected,
+        remaining: finalRem, unopened: unop,
+        bottlesOpened: opened, usedQty: deduct,
+        bottleVol: batch.bottleVol || 0,
+        expiryDate: batch.expiry || null,
+        openExpiryDate: batch.openExpiry || null,
+        openDate: batch.openDate || null,
+      });
+
+      batch.remaining = finalRem;
+      batch.unopened  = unop;
+    }
+  });
+
+  // ── Oil / HEPES：記錄今日開封瓶數（含批號）──
+  bulkReagents.forEach(bulk => {
+    const inputEl = document.getElementById('bulk-small-' + bulk.id);
+    const lotEl   = document.getElementById('bulk-lot-'   + bulk.id);
+    const opened  = parseInt(inputEl?.value) || 0;
+    const lotVal  = lotEl?.value?.trim() || null;
+    if (opened <= 0) return;
+    const noteText = lotVal
+      ? `備盤開封 ${bulk.name} ${opened} ${bulk.smallUnit}（批號：${lotVal}）`
+      : `備盤開封 ${bulk.name} ${opened} ${bulk.smallUnit}`;
+    logEntries.push({
+      source: 'beipan', action: 'beipan',
+      productId: bulk.id, productName: bulk.name,
+      lotNumber: lotVal,
+      expiryDate: null, openExpiryDate: null,
+      qtyDelta: -opened, unit: bulk.smallUnit,
+      bottlesOpened: opened, operator,
+      note: noteText,
+    });
+  });
+
+  // Fix B：送出前異常筆數防呆——避免頁面資料沒讀取完整就送出，寫進一筆空白/異常快照
+  // 覆蓋掉正常歷史（8/22 事故成因）。只在「批號規模夠大、又掉超過一半」時示警，避免低基數誤判
+  {
+    const expectedCount = [...reagentConfig, gm508Config]
+      .reduce((sum, c) => sum + (c.batches || []).filter(b => !b.blocked).length, 0);
+    const actualCount = updatedBatches.length;
+    const anomalous = actualCount === 0 || (expectedCount > 3 && actualCount < expectedCount * 0.5);
+    if (anomalous) {
+      const proceed = confirm(
+        `⚠️ 系統讀取到的批號資料異常偏少（現有 ${actualCount} 筆，預期約 ${expectedCount} 筆），` +
+        `可能是頁面沒有正確載入完成，建議按「取消」後重新整理頁面再試。\n\n` +
+        `若你已經確認資料無誤，仍要照這樣送出，請按「確定」強制送出。`
+      );
+      if (!proceed) return;
+    }
+  }
+
+  const userNote = document.getElementById('beipan-note-input')?.value.trim() || '';
+  // 存入當時的盤數快照，讓隔天重載時能完整還原 State B
+  const givfSnap = givfDishes.map((d, i) => {
+    const inp = document.querySelector('#givf-row-' + i + ' input[type="number"]');
+    return { plan: inp && inp.value !== '' ? (parseFloat(inp.value) || 0) : d.plan };
+  });
+  const matrixSnap = matrixDishes.map((d, i) => {
+    const inpH5 = document.querySelector('#mrow-' + i + ' .cell-h5gt input');
+    const inpGx = document.querySelector('#mrow-' + i + ' .cell-gxtl input');
+    return {
+      h5gt: inpH5 && inpH5.value !== '' ? (parseFloat(inpH5.value) || 0) : (d.h5gt ?? null),
+      gxtl: inpGx && inpGx.value !== '' ? (parseFloat(inpGx.value) || 0) : (d.gxtl ?? null),
+    };
+  });
+  // Fix B：收集 Oil / HEPES 實際開封數，存入 payload 供 State B 還原顯示
+  const bulkSnap = {};
+  bulkReagents.forEach(bulk => {
+    const inputEl = document.getElementById('bulk-small-' + bulk.id);
+    bulkSnap[bulk.id] = parseInt(inputEl?.value) || 0;
+  });
+
+  const payload = {
+    date: dateStr, submittedAt: new Date().toISOString(), operator, batches: updatedBatches,
+    threshold: { orange_days: 3, red_days: 1 },
+    note: userNote || null,
+    givf: givfSnap,
+    givfKeys: givfDishes.map(d => d.key),
+    matrix: matrixSnap,
+    glue: parseFloat(document.getElementById('glue-plan-input')?.value) || 0,
+    bulk: bulkSnap,
+  };
+  // v9b：送出期間凍結 UI，防止 Ghost Click 污染記憶體
+  setBeipanFormDisabled(true);
+
+  // P4-1：送出前最終鎖定驗證（Race Condition 防禦）
+  if (_lockCurrentStaff && _lockTodayStr) {
+    const lockCheck = await window._fb?.acquireBeipanLock?.(_lockTodayStr, _lockCurrentStaff);
+    if (lockCheck && !lockCheck.success) {
+      window._beipanSubmitting = false;
+      showToast('您的編輯權限已被他人接手，無法送出，請重新整理頁面', 'warn');
+      return;
+    }
+  }
+
+  try {
+    await window._fb.saveBeipanSnapshot(payload);
+    const now = new Date().toISOString();
+    const allLogs = logEntries.map((e, i) => window._fb.fsLog({
+      id: `${Date.now()}-${i}-beipan`,
+      ts: now, qty: e.qtyDelta, ...e,
+    }));
+    if (userNote) {
+      allLogs.push(window._fb.fsLog({
+        id: `${Date.now()}-note-beipan`,
+        ts: now, source: 'beipan', action: 'note',
+        productId: null, productName: null, lotNumber: null,
+        qty: null, unit: null, operator,
+        note: `【備盤備註】${userNote}`,
+      }));
+    }
+    await Promise.all(allLogs);
+  } catch(e) {
+    console.error('[beipan] Firebase 儲存失敗', e);
+    // P4-3：回滾記憶體（防止雙重扣除）+ 釋放鎖 + 重建 UI
+    for (const c of [...reagentConfig, gm508Config]) {
+      const snap = _batchSnapshot.get(c.id) || [];
+      c.batches.forEach(b => {
+        const orig = snap.find(x => x.lot === b.lot);
+        if (orig) { b.remaining = orig.remaining; b.unopened = orig.unopened; b._manuallyOpened = orig._manuallyOpened; }
+      });
+    }
+    window._fb?.releaseBeipanLock?.(_lockTodayStr, _lockCurrentStaff)
+      .catch(err => console.warn('[beipan] 釋放鎖失敗', err));
+    recalcAllNeeded();
+    window._beipanSubmitting = false;
+    setBeipanFormDisabled(false);  // v9b：失敗時解除 UI 凍結，讓操作者可重試
+    showToast('網路連線異常，儲存失敗！資料已回復原狀，請確認網路後重新送出。', 'warn', 6000);
+    return;
+  }
+  window._beipanSubmitting = false;
+  // v9b/v9c：成功後清除殘留狀態，防止後續操作誤觸
+  for (const c of [...reagentConfig, gm508Config]) {
+    c.batches.forEach(b => { delete b._prevDates; delete b._pendingTriggeredExhaust; delete b._exhaustedVol; b.markedExhausted = false; });
+  }
+  // 釋放編輯鎖定（備盤已送出，不再需要鎖）
+  stopHeartbeat();
+  if (_lockCurrentStaff && _lockTodayStr) {
+    window._fb?.releaseBeipanLock?.(_lockTodayStr, _lockCurrentStaff).catch(() => {});
+  }
+  showToast('備盤結果已儲存 ✓', 'ok');
+  await lockStateB(payload);
+}
+
+// ── Glue 計畫值（可由 gupan 覆蓋）──
+let gluePlan = 0;
+
+// ── 讀取 gupan 估盤確認資料（優先 Firebase Firestore，fallback localStorage）──
+async function loadGupanData() {
+  const loadingEl = document.getElementById('gupan-loading-banner');
+  if (loadingEl) loadingEl.classList.remove('hidden');
+
+  let data = null;
+  try {
+    if (window._fb?.getLatestGupan) {
+      data = await window._fb.getLatestGupan();
+    }
+  } catch(e) { console.warn('[loadGupanData]', e); }
+  finally {
+    if (!data) {
+      try { data = JSON.parse(localStorage.getItem('gupan-confirmed') || 'null'); } catch(e) {}
+    }
+    if (loadingEl) loadingEl.classList.add('hidden');
+  }
+  if (!data) return;
+
+  // 驗證日期（只接受今天的估盤）
+  const today = new Date();
+  const todayStr = `${today.getFullYear()}/${String(today.getMonth()+1).padStart(2,'0')}/${String(today.getDate()).padStart(2,'0')}`;
+  if (data.date !== todayStr) return;
+
+  // 記錄這份估盤的識別碼（日期+確認時間），loadDraft() 用來判斷已存的草稿是不是對應「舊」估盤
+  window._gupanConfirmedToken = `${data.date}_${data.confirmedAt || ''}`;
+
+  // 更新 Oil / HEPES 待分裝罐數（從估盤計算結果）
+  if (data.oilCans != null) {
+    const oilCfg = bulkReagents.find(r => r.id === 'oil');
+    if (oilCfg) oilCfg.planBig = data.oilCans;
+  }
+  if (data.hepesCans != null) {
+    const hepesCfg = bulkReagents.find(r => r.id === 'hepes');
+    if (hepesCfg) hepesCfg.planBig = data.hepesCans;
+  }
+
+  // 更新估盤摘要 bar（台數）
+  if (data.taiVals) {
+    const tv = data.taiVals;
+    ['opu','te','szu','fbt','bt','tbx'].forEach(k => {
+      const el = document.getElementById(`sum-${k}`);
+      if (el) el.textContent = tv[k] ?? 0;
+    });
+    document.getElementById('gupan-summary-bar')?.classList.remove('hidden');
+  }
+
+  const { givf, matrix } = data;
+
+  // GIVF／矩陣映射：依 key 對應到 gupan.html 送出的盤子資料，不再依賴陣列順序
+  // （兩邊陣列若日後新增/刪除/調整順序，只要 key 字串一致，資料就不會錯位）
+  Object.entries(givf || {}).forEach(([k, v]) => {
+    if (v == null) return;
+    const dish = givfDishes.find(d => d.key === k);
+    if (dish) dish.plan = v;
+  });
+
+  Object.entries(matrix || {}).forEach(([k, v]) => {
+    if (k === 'glue' || !v) return; // Glue 走下方獨立卡片處理，不在矩陣清單裡
+    const dish = matrixDishes.find(d => d.key === k);
+    if (dish) { dish.h5gt = v.h5; dish.gxtl = v.gx; }
+  });
+
+  // Glue（H5GT 值帶入）
+  if (matrix.glue != null) {
+    gluePlan = matrix.glue.h5;
+    const cell = document.getElementById('glue-plan-cell');
+    const inp  = document.getElementById('glue-plan-input');
+    if (cell) cell.textContent = gluePlan;
+    if (inp)  { inp.value = gluePlan; }
+  }
+
+  // 顯示 banner
+  const banner = document.getElementById('gupan-import-banner');
+  if (banner) {
+    const a = data.staffA || '—';
+    const b = data.staffB || '—';
+    const t = data.confirmedAt || '—';
+    const staffEl = document.getElementById('gupan-banner-staff');
+    const timeEl  = document.getElementById('gupan-banner-time');
+    if (staffEl) staffEl.textContent = `估盤人：${a} / 核對：${b}`;
+    if (timeEl)  timeEl.textContent  = `今日 ${t}`;
+    banner.classList.remove('hidden');
+  }
+
+  // 更新 header 同步時間戳
+  const syncEl = document.getElementById('gupan-sync-indicator');
+  const syncTimeEl = document.getElementById('gupan-sync-time');
+  if (syncEl && syncTimeEl) {
+    syncTimeEl.textContent = new Date().toLocaleTimeString('zh-TW', {hour: '2-digit', minute: '2-digit'});
+    syncEl.classList.remove('hidden');
+  }
+
+  // 若有備盤備註，置頂顯示警示區塊
+  if (data.note) {
+    let noteBlock = document.getElementById('beipan-top-note');
+    if (!noteBlock) {
+      noteBlock = document.createElement('div');
+      noteBlock.id = 'beipan-top-note';
+      const banner = document.getElementById('gupan-import-banner');
+      banner?.parentNode?.insertBefore(noteBlock, banner);
+    }
+    noteBlock.className = 'mb-3 px-5 py-3.5 rounded-xl border-2 border-violet-400 bg-violet-50 flex items-start gap-3';
+    noteBlock.innerHTML = `
+      <span style="font-size:20px;line-height:1.3;flex-shrink:0">📌</span>
+      <div>
+        <div class="text-xs font-bold text-violet-500 uppercase tracking-wider mb-1">備盤備註</div>
+        <div class="text-base font-bold text-violet-900" style="white-space:pre-wrap">${data.note.replace(/</g,'&lt;')}</div>
+      </div>`;
+  }
+}
+
+// ── Init ──
+(function initDate() {
+  const now = new Date();
+  const days = ['日','一','二','三','四','五','六'];
+  const el = document.getElementById('today-display');
+  if (el) el.textContent = `${now.getFullYear()}/${String(now.getMonth()+1).padStart(2,'0')}/${String(now.getDate()).padStart(2,'0')} (${days[now.getDay()]})`;
+  const tm = new Date(); tm.setDate(tm.getDate() + 1);
+  const tmLabel = document.getElementById('tomorrow-date-label');
+  if (tmLabel) tmLabel.textContent = `備用日期：${tm.getMonth()+1}/${tm.getDate()}（${days[tm.getDay()]}）`;
+})();
+
+// 先建立空佔位表格，Firebase ready 後 onReady() 會填入估盤資料並重建
+buildGivfTable();
+buildMatrixTable();
+buildAllBulkCards();
+recalcAllNeeded();
+buildAllBatchCards();
+
+// ── Phase 7：備盤編輯互斥鎖 ────────────────────────────────────
+let _lockUnsubscribe = null;
+let _heartbeatTimer  = null;
+let _lockTodayStr    = null;
+let _lockCurrentStaff = '';
+
+// 啟動鎖定訂閱（onReady 後、只有今日備盤尚未送出時呼叫）
+function initBeipanLock(todayStr) {
+  _lockTodayStr = todayStr;
+
+  // 初始狀態：除 staff-1 下拉選單外，全部禁用
+  setBeipanFormDisabled(true);
+
+  // 訂閱今日鎖定狀態（即時更新）
+  _lockUnsubscribe = window._fb?.subscribeBeipanLock?.(todayStr, (data) => {
+    updateLockBanner(data);
+  });
+
+  // 頁面關閉時釋放鎖定
+  window.addEventListener('beforeunload', () => {
+    if (_lockCurrentStaff) {
+      window._fb?.releaseBeipanLock?.(_lockTodayStr, _lockCurrentStaff);
+    }
+  });
+}
+
+// 備盤人員 staff-1 選擇觸發
+async function onStaffSelect() {
+  const staffName = document.getElementById('beipan-staff-1')?.value?.trim();
+
+  // 換人時（A → B）：先釋放舊鎖，避免舊鎖殘留導致新鎖申請被 Firebase 拒絕
+  if (_lockCurrentStaff && _lockCurrentStaff !== staffName) {
+    await window._fb?.releaseBeipanLock?.(_lockTodayStr, _lockCurrentStaff);
+    _lockCurrentStaff = '';
+    stopHeartbeat();
+  }
+
+  if (!staffName) {
+    setBeipanFormDisabled(true);
+    hideLockBanner();
+    return;
+  }
+
+  const result = await window._fb?.acquireBeipanLock?.(_lockTodayStr, staffName);
+  if (result && result.success) {
+    _lockCurrentStaff = staffName;
+    // 拿到雲端最新草稿前先維持鎖定狀態，避免使用者搶在雲端資料到位前開始打字結果被蓋掉
+    await loadDraft();
+    setBeipanFormDisabled(false);
+    hideLockBanner();
+    startHeartbeat();
+  } else {
+    // 被他人鎖定
+    _lockCurrentStaff = '';
+    setBeipanFormDisabled(true);
+    // Banner 由訂閱回呼自動更新
+  }
+}
+
+// 強制接手
+async function forceBeipanTakeover() {
+  const staffName = document.getElementById('beipan-staff-1')?.value?.trim();
+  if (!staffName) {
+    showToast('請先在上方選擇備盤人員，再強制接手', 'warn');
+    return;
+  }
+  await window._fb?.acquireBeipanLock?.(_lockTodayStr, staffName, true);
+  _lockCurrentStaff = staffName;
+  // 同上：先確保接手的是最新雲端草稿，才解除表單鎖定
+  await loadDraft();
+  setBeipanFormDisabled(false);
+  hideLockBanner();
+  startHeartbeat();
+}
+
+// 更新鎖定 Banner（由訂閱回呼驅動）
+function updateLockBanner(data) {
+  if (!data) { hideLockBanner(); return; }
+  const currentDropdownName = document.getElementById('beipan-staff-1')?.value?.trim();
+  if (data.lockedBy === currentDropdownName || data.lockedBy === _lockCurrentStaff) { hideLockBanner(); return; }
+
+  const lockedAt   = data.lockedAt?.toMillis?.() ?? 0;
+  const minutesAgo = Math.floor((Date.now() - lockedAt) / 60000);
+  const isOld      = minutesAgo >= 20;
+
+  const banner    = document.getElementById('beipan-lock-banner');
+  const msg       = document.getElementById('beipan-lock-msg');
+  const takeoverBtn = document.getElementById('beipan-lock-takeover');
+  if (!banner) return;
+
+  msg.textContent = `⚠️ ${data.lockedBy} 正在編輯今日備盤，目前為唯讀模式`;
+  if (isOld) {
+    msg.textContent += `（已${minutesAgo}分鐘無活動）`;
+    takeoverBtn.classList.remove('hidden');
+  } else {
+    takeoverBtn.classList.add('hidden');
+  }
+  banner.classList.remove('hidden');
+}
+
+function hideLockBanner() {
+  document.getElementById('beipan-lock-banner')?.classList.add('hidden');
+}
+
+// 啟用 / 禁用表單（保留 staff-1 下拉選單可選）
+function setBeipanFormDisabled(disabled) {
+  document.querySelectorAll('#state-b input, #state-b select, #state-b textarea, #state-b button').forEach(el => {
+    if (el.id === 'beipan-staff-1') return; // 永遠可操作
+    if (el.id === 'beipan-lock-takeover') return; // 由 banner 控制
+    if (el.id === 'history-btn-b') return; // 歷史備盤隨時可查
+    el.disabled = disabled;
+  });
+  const hintEl = document.getElementById('lock-hint-text');
+  if (hintEl) hintEl.classList.toggle('hidden', !disabled);
+}
+
+// 心跳：每 5 分鐘更新 lockedAt，防止逾時被搶鎖
+function startHeartbeat() {
+  stopHeartbeat();
+  _heartbeatTimer = setInterval(async () => {
+    if (_lockCurrentStaff && _lockTodayStr) {
+      await window._fb?.heartbeatBeipanLock?.(_lockTodayStr, _lockCurrentStaff);
+    }
+  }, 5 * 60 * 1000);
+}
+function stopHeartbeat() {
+  if (_heartbeatTimer) { clearInterval(_heartbeatTimer); _heartbeatTimer = null; }
+}
+
+function onReady(fn) {
+  var domOk = document.readyState !== 'loading';
+  var fbOk = !!window.__fbDone;
+  if (domOk && fbOk) { fn(); return; }
+  var cnt = (domOk ? 0 : 1) + (fbOk ? 0 : 1);
+  var tick = function() { if (--cnt <= 0) fn(); };
+  if (!domOk) document.addEventListener('DOMContentLoaded', tick, { once: true });
+  if (!fbOk) window.addEventListener('fb-ready', tick, { once: true });
+}
+onReady(async function() {
+  // aoa-508 瓶容量改跟品項主檔同步，不再寫死（products_config 若有覆寫值就用該值）
+  if (PRODUCT_MAP['aoa-508']?.bottleVol != null) gm508Config.bottleVol = PRODUCT_MAP['aoa-508'].bottleVol;
+  // 先嘗試讀取 dish_config／reagent_formula_config（讀不到則維持程式內建預設），再讀估盤資料並重建表格（跨裝置同步）
+  await Promise.all([resolveDishLists(), resolveReagentFormulas(), resolveStaffList()]);
+  await loadGupanData();
+  buildGivfTable();
+  buildMatrixTable();
+  buildAllBulkCards();
+  recalcAllNeeded();
+
+  // 先確認今日備盤是否已送出（防止重複送出造成庫存雙重扣除）
+  // 使用本地時間，避免早上 8 點前比對到 UTC 昨天日期導致今日備盤重複送出
+  const _td = new Date();
+  const todayStr = `${_td.getFullYear()}-${String(_td.getMonth()+1).padStart(2,'0')}-${String(_td.getDate()).padStart(2,'0')}`;
+  let todayBeipan = null;
+  try { todayBeipan = await window._fb.getLatestBeipan(); } catch(e) {}
+
+  if (todayBeipan?.date === todayStr) {
+    // 今日已送出：載入批號 → 建立卡片 → 鎖定 State B
+    await initBatchesFromFirebase();
+    buildAllBatchCards();
+    await lockStateB(todayBeipan);
+    return;
+  }
+
+  if (localStorage.getItem('__beipan_test__') === '1') {
+    localStorage.removeItem('__beipan_test__');
+    injectTestBatches();
+  } else {
+    await initBatchesFromFirebase();
+  }
+  buildAllBatchCards();
+  await loadDraft();
+  initDraftListeners();
+  initRadioToggle();
+
+  // Phase 7：啟動編輯互斥鎖（今日備盤尚未送出才需要）
+  initBeipanLock(todayStr);
+
+  const badge = document.getElementById('fetch-time-badge');
+  if (badge) {
+    const now = new Date();
+    const t = `${String(now.getHours()).padStart(2,'0')}:${String(now.getMinutes()).padStart(2,'0')}`;
+    badge.innerHTML = `<span class="w-1.5 h-1.5 rounded-full bg-green-500 inline-block flex-shrink-0"></span>資料更新 ${t}`;
+    badge.classList.remove('hidden');
+  }
+}, { once: true });
+
+async function refreshGupanData() {
+  // 已送出鎖定或被其他裝置鎖定，不做任何重建
+  const isLockedByOther = !!document.getElementById('state-b-locked-banner');
+  if (window._beipanLocked || isLockedByOther) return;
+
+  await loadGupanData();
+
+  // 表格已有列：只更新「估盤」顯示欄，不觸碰使用者輸入的 input 值
+  const givfRows = document.querySelectorAll('#givf-dish-body tr');
+  if (givfRows.length > 0) {
+    givfDishes.forEach((d, i) => {
+      const planTd = document.querySelector(`#givf-row-${i} td:nth-child(2)`);
+      if (planTd) planTd.innerHTML = (d.calc ? '<span class="text-xs text-slate-300 mr-0.5">(估)</span>' : '') +
+        (d.unit === 'mL' ? d.plan.toFixed(1) + ' mL' : String(d.plan));
+    });
+    updateBulkPlanDisplay();
+    recalcAllNeeded();
+    return;
+  }
+
+  // 表格空白（初次），完整重建
+  buildGivfTable();
+  buildMatrixTable();
+  buildAllBatchCards();
+  buildAllBulkCards();
+  recalcAllNeeded();
+}
+
+// 切換回本頁時自動重新讀取最新估盤（gupan 頁送出後不需手動重整）
+document.addEventListener('visibilitychange', function() {
+  if (document.visibilityState === 'visible') refreshGupanData();
+});
+
+function openNav() {
+  document.getElementById('nav-drawer').classList.add('open');
+  document.getElementById('nav-overlay').classList.add('open');
+}
+function closeNav() {
+  document.getElementById('nav-drawer').classList.remove('open');
+  document.getElementById('nav-overlay').classList.remove('open');
+}
+
+// ════════════════════════════════════════════════════════════
+//  v10：Glue 追加備盤（Option B+）
+// ════════════════════════════════════════════════════════════
+
+function openGlueAddonModal() {
+  const glueCfg = reagentConfig.find(c => c.id === 'glue');
+  const openBatch = glueCfg?.batches?.find(b => !b.blocked && (b.remaining || 0) > 0);
+  const remMl = openBatch ? openBatch.remaining : 0;
+  const badge = openBatch ? calcBadge(openBatch, 0) : null;
+  const isExpired = badge && (badge.status === 'expired' || badge.status === 'open_expired');
+
+  document.getElementById('glue-addon-current').textContent = `${gluePlan} 盤`;
+  document.getElementById('glue-addon-remaining').textContent =
+    remMl > 0 ? `${remMl.toFixed(1)} mL` : '無有效開封批號';
+  document.getElementById('glue-addon-input').value = '';
+  document.getElementById('glue-addon-extended').classList.add('hidden');
+  document.getElementById('glue-route-a-input').classList.add('hidden');
+  document.getElementById('glue-route-b-select').classList.add('hidden');
+  document.querySelectorAll('input[name="glue-addon-route"]').forEach(r => r.checked = false);
+
+  // 若批號已過期或無開封批號，直接展開路線 B
+  if (!openBatch || isExpired) {
+    _showGlueExtended(openBatch, isExpired, 0, glueCfg);
+    const rbB = document.querySelector('input[name="glue-addon-route"][value="b"]');
+    if (rbB) { rbB.checked = true; onGlueRouteChange(); }
+  }
+
+  document.getElementById('glue-addon-overlay').classList.remove('hidden');
+}
+
+function closeGlueAddonModal() {
+  document.getElementById('glue-addon-overlay').classList.add('hidden');
+}
+
+function onGlueRouteChange() {
+  const selected = document.querySelector('input[name="glue-addon-route"]:checked')?.value;
+  document.getElementById('glue-route-a-input').classList.toggle('hidden', selected !== 'a');
+  document.getElementById('glue-route-b-select').classList.toggle('hidden', selected !== 'b');
+}
+
+function _showGlueExtended(openBatch, isExpired, deltaMl, glueCfg) {
+  const warnEl = document.getElementById('glue-addon-warn');
+
+  if (!openBatch || isExpired) {
+    const reason = !openBatch ? '目前無有效開封批號'
+      : `批號${calcBadge(openBatch, 0).text.replace(/[🔴❌🟠🗑️⚠️🔄]/gu, '').trim()}`;
+    warnEl.textContent = `⚠️ ${reason}，需選擇備用批號繼續追加。`;
+  } else {
+    const short = parseFloat((deltaMl - openBatch.remaining).toFixed(1));
+    warnEl.textContent = `⚠️ 帳面剩餘 ${openBatch.remaining.toFixed(1)} mL，追加需 ${deltaMl} mL，不足 ${short} mL。`;
+  }
+
+  // 路線 A 僅在批號存在且未過期時顯示
+  document.getElementById('glue-route-a-panel').classList.toggle('hidden', !openBatch || isExpired);
+
+  // 路線 B：列出有未開封瓶數（unopened > 0）且未過期的批號
+  const select = document.getElementById('glue-backup-batch-select');
+  select.innerHTML = '<option value="">— 請選擇 —</option>';
+  const backups = (glueCfg?.batches || []).filter(b => {
+    if (b.blocked) return false;
+    if ((b.unopened || 0) <= 0) return false; // 必須有未開封的瓶子
+    return calcBadge(b, 0).status !== 'expired';
+  });
+  backups.forEach(b => {
+    const opt = document.createElement('option');
+    opt.value = b.lot;
+    const isAlreadyOpen = !!b.openDate;
+    const statusText = isAlreadyOpen
+      ? `再開一瓶（還剩 ${b.unopened} 瓶未開）`
+      : `新批首開（共 ${b.unopened} 瓶）`;
+    opt.textContent = `批號 ${b.lot}（效期 ${b.expiry || '—'}）｜${statusText}`;
+    select.appendChild(opt);
+  });
+  if (backups.length === 0) {
+    select.innerHTML = '<option value="">⚠️ 無可用備用批號，請至庫存頁登記後再操作</option>';
+  }
+
+  document.getElementById('glue-addon-extended').classList.remove('hidden');
+}
+
+async function submitGlueAddon() {
+  const delta = parseInt(document.getElementById('glue-addon-input').value);
+  if (!delta || delta <= 0) { showToast('請輸入追加盤數', 'warn'); return; }
+  const deltaMl = parseFloat((delta * 0.9).toFixed(1));
+
+  const glueCfg = reagentConfig.find(c => c.id === 'glue');
+  const openBatch = glueCfg?.batches?.find(b => !b.blocked && (b.remaining || 0) > 0);
+  const badge = openBatch ? calcBadge(openBatch, 0) : null;
+  const isExpired = badge && (badge.status === 'expired' || badge.status === 'open_expired');
+  const needsExtended = !openBatch || isExpired || openBatch.remaining < deltaMl;
+
+  // 需要擴展路線但尚未展開 → 先展開讓使用者選擇
+  if (needsExtended && document.getElementById('glue-addon-extended').classList.contains('hidden')) {
+    _showGlueExtended(openBatch, isExpired, deltaMl, glueCfg);
+    return;
+  }
+
+  const operator = document.getElementById('beipan-staff-1')?.value || '—';
+  document.getElementById('glue-addon-submit-btn').disabled = true;
+
+  try {
+    if (!needsExtended) {
+      await _glueAddonNormal(openBatch, delta, deltaMl, operator, glueCfg);
+      return;
+    }
+
+    const route = document.querySelector('input[name="glue-addon-route"]:checked')?.value;
+    if (!route) { showToast('請選擇處理路線', 'warn'); return; }
+
+    if (route === 'a') {
+      const actualRem = parseFloat(document.getElementById('glue-actual-remaining').value);
+      if (isNaN(actualRem) || actualRem <= 0) { showToast('請輸入實際剩餘量', 'warn'); return; }
+      if (actualRem < deltaMl) { showToast(`實際剩餘 ${actualRem} mL 仍不足追加所需 ${deltaMl} mL`, 'warn'); return; }
+      await _glueAddonRouteA(openBatch, actualRem, delta, deltaMl, operator, glueCfg);
+    } else {
+      const selectedLot = document.getElementById('glue-backup-batch-select').value;
+      if (!selectedLot) { showToast('請選擇備用批號', 'warn'); return; }
+      const backupBatch = glueCfg.batches.find(b => b.lot === selectedLot);
+      if (!backupBatch) { showToast('找不到指定批號，請重新整理頁面', 'warn'); return; }
+      if (calcBadge(backupBatch, 0).status === 'expired') { showToast('所選批號已過期，請重新選擇', 'warn'); return; }
+      await _glueAddonRouteB(backupBatch, delta, deltaMl, operator, glueCfg);
+    }
+  } catch(e) {
+    console.error('[glueAddon] 儲存失敗', e);
+    showToast('網路異常，追加失敗，請重試', 'warn');
+  } finally {
+    document.getElementById('glue-addon-submit-btn').disabled = false;
+  }
+}
+
+async function _glueAddonNormal(openBatch, delta, deltaMl, operator, glueCfg) {
+  await _commitGlueAddon({
+    targetBatch: openBatch,
+    newRemaining: parseFloat((openBatch.remaining - deltaMl).toFixed(1)),
+    delta, deltaMl, operator, glueCfg, bottlesOpened: 0
+  });
+}
+
+async function _glueAddonRouteA(openBatch, actualRem, delta, deltaMl, operator, glueCfg) {
+  const adjustDelta = parseFloat((actualRem - openBatch.remaining).toFixed(1));
+  await window._fb.fsLog({
+    id: `${Date.now()}-glue-adjust`,
+    ts: new Date().toISOString(),
+    source: 'beipan', action: 'adjust',
+    productId: 'glue', productName: 'EmbryoGlue',
+    lotNumber: openBatch.lot,
+    qtyDelta: adjustDelta, unit: 'mL',
+    operator,
+    note: `追加備盤前殘液校正：帳面 ${openBatch.remaining} mL → 實際 ${actualRem} mL`,
+  });
+  await _commitGlueAddon({
+    targetBatch: openBatch,
+    newRemaining: parseFloat((actualRem - deltaMl).toFixed(1)),
+    delta, deltaMl, operator, glueCfg, bottlesOpened: 0
+  });
+}
+
+async function _glueAddonRouteB(backupBatch, delta, deltaMl, operator, glueCfg) {
+  const _fmtD = d => `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`;
+  const _today = new Date();
+  const todayStr = _fmtD(_today);
+  const bottleVol = backupBatch.bottleVol || glueCfg.bottleVol || 10;
+
+  // 判斷是否為全新批號（從未開封）或是同批號再開一瓶（已有 openDate）
+  const isFirstOpen = !backupBatch.openDate;
+  let openExpiry = backupBatch.openExpiry || null;
+  if (isFirstOpen) {
+    const _openDays = PRODUCTS.find(p => p.id === 'glue')?.openExpiryDays || 14;
+    const _expD = new Date(_today);
+    _expD.setDate(_expD.getDate() + _openDays - 1);
+    openExpiry = _fmtD(_expD);
+  }
+
+  await window._fb.fsLog({
+    id: `${Date.now()}-glue-open`,
+    ts: new Date().toISOString(),
+    source: 'beipan', action: 'open_bottle',
+    productId: 'glue', productName: 'EmbryoGlue',
+    lotNumber: backupBatch.lot,
+    expiryDate: backupBatch.expiry || null,
+    openExpiryDate: openExpiry,
+    operator,
+    note: isFirstOpen ? '追加備盤時開封新批號' : '追加備盤時開封同批號新瓶',
+  });
+
+  // 更新批號開封狀態與未開封瓶數
+  if (isFirstOpen) {
+    backupBatch.openDate = todayStr;
+    backupBatch.openExpiry = openExpiry;
+  }
+  backupBatch.unopened = Math.max(0, (backupBatch.unopened || 1) - 1);
+
+  // 既有殘液 + 新瓶體積，再扣除追加用量
+  const baseRem = backupBatch.remaining || 0;
+  await _commitGlueAddon({
+    targetBatch: backupBatch,
+    newRemaining: parseFloat((baseRem + bottleVol - deltaMl).toFixed(1)),
+    delta, deltaMl, operator, glueCfg, bottlesOpened: 1
+  });
+}
+
+async function _commitGlueAddon({ targetBatch, newRemaining, delta, deltaMl, operator, glueCfg, bottlesOpened }) {
+  targetBatch.remaining = newRemaining;
+
+  if (window._lastBeipanPayload) {
+    window._lastBeipanPayload.glue = (window._lastBeipanPayload.glue || 0) + delta;
+    window._lastBeipanPayload._glueAddonCount = (window._lastBeipanPayload._glueAddonCount || 0) + 1;
+    const snapBatch = window._lastBeipanPayload.batches?.find(
+      b => b.reagentId === 'glue' && b.selectedLot === targetBatch.lot
+    );
+    if (snapBatch) snapBatch.remaining = newRemaining;
+    await window._fb.saveBeipanSnapshot(window._lastBeipanPayload);
+  }
+
+  await window._fb.fsLog({
+    id: `${Date.now()}-glue-addon`,
+    ts: new Date().toISOString(),
+    source: 'beipan', action: 'beipan_addon',
+    productId: 'glue', productName: 'EmbryoGlue',
+    lotNumber: targetBatch.lot,
+    expiryDate: targetBatch.expiry || null,
+    openExpiryDate: targetBatch.openExpiry || null,
+    qtyDelta: -deltaMl, unit: 'mL',
+    bottlesOpened, operator,
+    note: `追加備盤：Glue +${delta} 盤（${deltaMl} mL）`,
+    addons: [{ reagentId: 'glue', deltaPlates: delta, deltaMl }],
+  });
+
+  gluePlan += delta;
+  const cell = document.getElementById('glue-plan-cell');
+  if (cell) cell.textContent = gluePlan;
+
+  const savedState = getCardState('glue');
+  const cardEl = document.getElementById('card-glue');
+  if (cardEl && glueCfg) cardEl.innerHTML = buildBatchCardHTML(glueCfg, savedState);
+  setBeipanFormDisabled(true);
+
+  // 更新按鈕文字顯示已追加次數（不隱藏，可繼續追加）
+  const _newCount = window._lastBeipanPayload?._glueAddonCount || 1;
+  const _addonBtn = document.getElementById('glue-addon-btn');
+  if (_addonBtn) _addonBtn.textContent = `＋ 追加 Glue（下午備盤）〔已追加 ${_newCount} 次〕`;
+
+  showToast(`Glue 已追加 ${delta} 盤（${deltaMl} mL）✓`, 'ok', 4000);
+  closeGlueAddonModal();
+}
+</script>
+</body>
+</html>
