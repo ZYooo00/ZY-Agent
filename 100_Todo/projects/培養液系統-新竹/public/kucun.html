@@ -5,10 +5,10 @@
 <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
 <title>培養液管理系統 — 庫存總覽</title>
 <link rel="manifest" href="manifest.json">
-<meta name="theme-color" content="#9590D0">
+<meta name="theme-color" content="#3F83D1">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="default">
-<link rel="stylesheet" href="design.css">
+<link rel="stylesheet" href="design.css?v=2">
 <script src="https://cdn.tailwindcss.com"></script>
 <script src="tailwind-config.js"></script>
 <link href="https://fonts.googleapis.com/css2?family=Figtree:wght@400;500;600;700&family=Noto+Sans+TC:wght@300;400;500;700&display=swap" rel="stylesheet">
@@ -37,17 +37,17 @@
   /* ── Sort tabs ── */
   .sort-tab { padding:6px 14px; border-radius:8px; font-size:13px; font-weight:500; color:#64748B; cursor:pointer; transition:all .15s; border:1.5px solid transparent; }
   .sort-tab:hover { background:#F1F5F9; }
-  .sort-tab.active { background:#EDE9FF; color:#7A75BB; border-color:#C4BFEA; font-weight:600; }
+  .sort-tab.active { background:#E8F1FC; color:#2B68AE; border-color:#C4BFEA; font-weight:600; }
 
   /* ── Inventory table layout ── */
-  .inv-mirror { overflow-x:auto; overflow-y:hidden; height:14px; background:#F8F7FD; border-bottom:1px solid #E2E4F4; }
+  .inv-mirror { overflow-x:auto; overflow-y:hidden; height:14px; background:#F8F7FD; border-bottom:1px solid #DDE7F5; }
   .inv-mirror { margin-left:390px; margin-right:210px; }
   .inv-mirror::-webkit-scrollbar { height:8px; }
   #inv-spacer { height:1px; }
   .inv-wrap { overflow-x:auto; overflow-y:auto; max-height:500px; }
   #inv-wrap::-webkit-scrollbar:horizontal { display:none; }
   #inv-table { border-collapse:separate; border-spacing:0; width:max-content; min-width:100%; table-layout:fixed; }
-  #inv-table th { position:sticky; top:0; background-color:#F8F7FD; z-index:15; font-size:11.5px; font-weight:700; color:#64748B; letter-spacing:.05em; padding:10px 12px; border-bottom:2px solid #E2E4F4; white-space:nowrap; }
+  #inv-table th { position:sticky; top:0; background-color:#F8F7FD; z-index:15; font-size:11.5px; font-weight:700; color:#64748B; letter-spacing:.05em; padding:10px 12px; border-bottom:2px solid #DDE7F5; white-space:nowrap; }
   #inv-table td { padding:10px 12px; border-bottom:1px solid #F1F5F9; vertical-align:top; font-size:13.5px; background-color:white; }
   #inv-table tbody tr:last-child td { border-bottom:none; }
   #inv-table tbody tr:hover td { background-color:#FAFAFA; }
@@ -70,15 +70,15 @@
   /* Group header row */
   .group-row td { background-color:#F1F5F9 !important; padding:6px 12px; font-size:11px; font-weight:700; color:#475569; letter-spacing:.07em; text-transform:uppercase; }
   /* Year separator column */
-  th.year-sep, td.year-sep { min-width:20px; width:20px; max-width:20px; padding:0 !important; background:#EDE9FF !important; border-left:1px dashed #C4BFEA; border-right:1px dashed #C4BFEA; }
-  .year-sep-inner { writing-mode:vertical-rl; transform:rotate(180deg); font-size:9px; font-weight:700; color:#7A75BB; letter-spacing:.08em; padding:6px 0; display:block; text-align:center; }
+  th.year-sep, td.year-sep { min-width:20px; width:20px; max-width:20px; padding:0 !important; background:#E8F1FC !important; border-left:1px dashed #C4BFEA; border-right:1px dashed #C4BFEA; }
+  .year-sep-inner { writing-mode:vertical-rl; transform:rotate(180deg); font-size:9px; font-weight:700; color:#2B68AE; letter-spacing:.08em; padding:6px 0; display:block; text-align:center; }
   /* Event columns */
   .ev-col { min-width:80px; width:80px; text-align:center; }
 
   /* ── KPI Cards ── */
-  .kpi-card { background:white; border:1.5px solid #E2E4F4; border-radius:16px; padding:16px 20px; cursor:pointer; transition:all .15s; flex:1; min-width:150px; user-select:none; }
-  .kpi-card:hover { border-color:#9590D0; background:#FDFCFF; }
-  .kpi-card.active { box-shadow:0 0 0 3px rgba(149,144,208,.15); }
+  .kpi-card { background:white; border:1.5px solid #DDE7F5; border-radius:16px; padding:16px 20px; cursor:pointer; transition:all .15s; flex:1; min-width:150px; user-select:none; }
+  .kpi-card:hover { border-color:#3F83D1; background:#FDFCFF; }
+  .kpi-card.active { box-shadow:0 0 0 3px rgba(63,131,209,.15); }
   .kpi-card.kpi-danger { border-color:#FCA5A5; }
   .kpi-card.kpi-danger:hover { border-color:#EF4444; }
   .kpi-card.kpi-danger.active { border-color:#EF4444; background:#FEF2F2; box-shadow:0 0 0 3px rgba(239,68,68,.1); }
@@ -97,7 +97,7 @@
   /* Source badges */
   .src-badge { display:inline-flex; align-items:center; gap:3px; padding:2px 6px; border-radius:5px; font-size:11px; font-weight:600; white-space:nowrap; }
   .src-jinhuo  { background:#DBEAFE; color:#1D4ED8; }
-  .src-beipan  { background:#EDE9FF; color:#7A75BB; }
+  .src-beipan  { background:#E8F1FC; color:#2B68AE; }
   .src-pandian { background:#D1FAE5; color:#065F46; }
   .src-order   { background:#FEF3C7; color:#92400E; }
   .src-manual  { background:#F3F4F6; color:#374151; }
@@ -122,18 +122,18 @@
   .lm-lot.lm-expired-lot { background:#F1F5F9; color:#CBD5E1; font-weight:400; }
 
   /* Lot toggle btn inside th */
-  .lot-toggle-th-btn { margin-left:5px; padding:1px 6px; border-radius:4px; border:1px solid #C4BFEA; background:#EDE9FF; color:#7A75BB; font-size:10px; font-weight:600; cursor:pointer; white-space:nowrap; vertical-align:middle; }
+  .lot-toggle-th-btn { margin-left:5px; padding:1px 6px; border-radius:4px; border:1px solid #C4BFEA; background:#E8F1FC; color:#2B68AE; font-size:10px; font-weight:600; cursor:pointer; white-space:nowrap; vertical-align:middle; }
   .lot-toggle-th-btn:hover { background:#D8D3F5; }
 
   /* ── Changelog section ── */
   .cl-table { width:100%; border-collapse:collapse; min-width:500px; }
-  .cl-table th { font-size:11.5px; font-weight:700; color:#64748B; letter-spacing:.04em; padding:9px 12px; background:#F8F7FD; border-bottom:2px solid #E2E4F4; white-space:nowrap; }
+  .cl-table th { font-size:11.5px; font-weight:700; color:#64748B; letter-spacing:.04em; padding:9px 12px; background:#F8F7FD; border-bottom:2px solid #DDE7F5; white-space:nowrap; }
   .cl-table td { padding:9px 12px; border-bottom:1px solid #F1F5F9; font-size:13px; vertical-align:middle; }
   .cl-table tbody tr:last-child td { border-bottom:none; }
   .cl-group-row { cursor:pointer; }
   .cl-group-row:hover td { background:#F5F0FB !important; }
   .cl-group-row td { background:white; padding:10px 14px; }
-  .cl-expand-wrap td { padding:0; background:#FAFBFF; border-bottom:2px solid #E2E4F4; }
+  .cl-expand-wrap td { padding:0; background:#FAFBFF; border-bottom:2px solid #DDE7F5; }
   .cl-expand-inner { padding:8px 14px 10px 28px; }
   .cl-expand-row { display:grid; grid-template-columns:140px 100px 160px 1fr; gap:0 8px; align-items:start; padding:5px 0; border-bottom:1px solid #F1F5F9; font-size:12.5px; }
   .cl-expand-row:last-child { border-bottom:none; }
@@ -146,9 +146,9 @@
   .cl-chevron.open { transform:rotate(90deg); }
   /* ── Date filter ── */
   .cl-date-input { padding:5px 10px; border:1.5px solid #E2E8F0; border-radius:8px; font-size:12.5px; font-family:inherit; color:#475569; outline:none; }
-  .cl-date-input:focus { border-color:#9590D0; }
+  .cl-date-input:focus { border-color:#3F83D1; }
   .cl-quick-btn { padding:4px 10px; border-radius:6px; font-size:11.5px; font-weight:500; border:1.5px solid #E2E8F0; color:#64748B; cursor:pointer; background:white; transition:all .15s; }
-  .cl-quick-btn:hover { border-color:#9590D0; color:#9590D0; }
+  .cl-quick-btn:hover { border-color:#3F83D1; color:#3F83D1; }
 
   /* ── Manual log modal ── */
   #log-overlay { display:none; position:fixed; inset:0; background:rgba(0,0,0,.5); z-index:50; }
@@ -161,11 +161,11 @@
   }
   .sc-label { font-size:13px; font-weight:500; color:#475569; margin-bottom:5px; display:block; }
   .sc-input { width:100%; padding:10px 13px; border:1.5px solid #E2E8F0; border-radius:10px; font-size:15px; font-family:'Noto Sans TC',sans-serif; background:white; transition:border-color .15s; outline:none; color:#0F172A; }
-  .sc-input:focus { border-color:#9590D0; box-shadow:0 0 0 3px rgba(149,144,208,.12); }
+  .sc-input:focus { border-color:#3F83D1; box-shadow:0 0 0 3px rgba(63,131,209,.12); }
   select.sc-input { appearance:none; background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' fill='none' viewBox='0 0 24 24' stroke='%2394A3B8' stroke-width='2'%3E%3Cpath stroke-linecap='round' stroke-linejoin='round' d='M19 9l-7 7-7-7'/%3E%3C/svg%3E"); background-repeat:no-repeat; background-position:right 12px center; background-size:16px; padding-right:36px; }
 
   /* ── Info tooltip ── */
-  .info-tip { position:relative; display:inline-block; cursor:help; color:#9590D0; vertical-align:middle; }
+  .info-tip { position:relative; display:inline-block; cursor:help; color:#3F83D1; vertical-align:middle; }
   .info-tip::before {
     content: attr(data-tip);
     position:absolute;
@@ -194,7 +194,7 @@
   /* ── Item Drawer ── */
   #drawer-overlay { display:none; position:fixed; inset:0; z-index:44; }
   #drawer-overlay.open { display:block; }
-  #item-drawer { position:fixed; top:56px; right:0; bottom:0; width:360px; background:white; z-index:45; transform:translateX(105%); transition:transform .28s cubic-bezier(.4,0,.2,1); border-left:1px solid #E2E4F4; display:flex; flex-direction:column; overflow:hidden; box-shadow:-4px 0 24px rgba(0,0,0,.10); }
+  #item-drawer { position:fixed; top:56px; right:0; bottom:0; width:360px; background:white; z-index:45; transform:translateX(105%); transition:transform .28s cubic-bezier(.4,0,.2,1); border-left:1px solid #DDE7F5; display:flex; flex-direction:column; overflow:hidden; box-shadow:-4px 0 24px rgba(0,0,0,.10); }
   #item-drawer.open { transform:translateX(0); }
   #drawer-header { padding:16px 16px 12px; border-bottom:1px solid #F1F5F9; flex-shrink:0; }
   #drawer-body { overflow-y:auto; flex:1; padding:16px; }
@@ -237,7 +237,7 @@
 <div id="nav-overlay" onclick="closeNav()"></div>
 <div id="nav-drawer">
   <div class="flex items-center gap-2 px-2 mb-4 pb-4 border-b border-slate-100">
-    <img src="icon-192.png" class="w-7 h-7 rounded-lg" alt="logo">
+    <img src="icon-192.png?v=2" class="w-7 h-7 rounded-lg" alt="logo">
     <span class="heading font-semibold text-slate-800 text-sm">培養液管理系統</span>
   </div>
   <div class="space-y-0.5">
@@ -262,7 +262,7 @@
     <button class="md:hidden w-9 h-9 flex items-center justify-center rounded-lg hover:bg-slate-100 text-slate-500" onclick="openNav()">
       <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 6h16M4 12h16M4 18h16"/></svg>
     </button>
-    <img src="icon-192.png" class="w-7 h-7 rounded-lg" alt="logo">
+    <img src="icon-192.png?v=2" class="w-7 h-7 rounded-lg" alt="logo">
     <span class="heading font-semibold text-slate-800 text-base">培養液管理系統</span>
   </div>
   <div class="flex items-center gap-3">
@@ -468,7 +468,7 @@
         <button class="cl-quick-btn" onclick="setCLDateRange('lastMonth')">上個月</button>
         <button class="cl-quick-btn" onclick="setCLDateRange('quarter')">近一季</button>
         <button class="cl-quick-btn" onclick="setCLDateRange('')" style="color:#94A3B8">清除</button>
-        <button class="cl-quick-btn" onclick="exportChangelogCSV()" style="margin-left:8px;border-color:#9590D0;color:#7A75BB;font-weight:600">匯出區間日誌</button>
+        <button class="cl-quick-btn" onclick="exportChangelogCSV()" style="margin-left:8px;border-color:#3F83D1;color:#2B68AE;font-weight:600">匯出區間日誌</button>
         <span class="text-slate-300 text-xs ml-2">|</span>
         <span class="text-xs text-slate-500 font-medium ml-2">顯示：</span>
         <select id="cl-count-select" class="text-xs border border-slate-200 rounded-lg px-2 py-0.5 bg-white focus:outline-none text-slate-600" onchange="if(cachedData) fetchChangelogIfNeeded()">
@@ -685,7 +685,7 @@
 <div id="toast"></div>
 
 <script src="https://unpkg.com/html5-qrcode@2.3.8/html5-qrcode.min.js"></script>
-<script src="shared.js?v=26"></script>
+<script src="shared.js?v=27"></script>
 <script>
 const STATUS_ORDER = { crit:0, warn:1, ok:2, none:3 };
 
@@ -1014,7 +1014,7 @@ function renderInventoryTable(data) {
       </th>`;
     }
   });
-  theadHtml += '<th style="width:100%;min-width:20px;border-bottom:2px solid #E2E4F4"></th>';
+  theadHtml += '<th style="width:100%;min-width:20px;border-bottom:2px solid #DDE7F5"></th>';
   theadHtml += `<th class="sr-1" style="padding:10px 8px">期間估計用量 <span class="info-tip" data-tip="${tooltipText}" style="font-size:14px">ℹ️</span></th>`;
   theadHtml += `<th class="sr" style="padding:10px 8px">預計可撐天數 <span class="info-tip" data-tip="公式：目前庫存 ÷ 近 30 天日均消耗量" style="font-size:14px">ℹ️</span></th>`;
   document.getElementById('inv-thead').innerHTML = `<tr>${theadHtml}</tr>`;
@@ -1341,7 +1341,7 @@ function buildExpandRows(entries, src) {
       let noteClean = baseNote.replace(/扣除[\d.]+mL[^；]*[；;]\s*/g, '').trim();
       const col4 = [noteClean, openExpStr].filter(Boolean).join(' ｜ ') || '—';
       const lotBadge = lot
-        ? `<code style="background:#EDE9FF;color:#7A75BB;padding:1px 6px;border-radius:4px;font-size:11px;font-weight:600">${lot}</code>`
+        ? `<code style="background:#E8F1FC;color:#2B68AE;padding:1px 6px;border-radius:4px;font-size:11px;font-weight:600">${lot}</code>`
         : '—';
       return expandRow4(name, lotBadge, col3, col4);
     }
@@ -1464,7 +1464,7 @@ function sparklineHtml(productId, changelog, w=160, h=40) {
   const xs = points.map((_, i) => Math.round(i / (points.length - 1) * W));
   const ys = vals.map(v => Math.round(H - ((v - minV) / range) * (H - 6) - 3));
   const d = xs.map((x, i) => `${i === 0 ? 'M' : 'L'}${x},${ys[i]}`).join(' ');
-  return `<svg width="${W}" height="${H}" viewBox="0 0 ${W} ${H}" style="display:block;opacity:.7"><path d="${d}" fill="none" stroke="#9590D0" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
+  return `<svg width="${W}" height="${H}" viewBox="0 0 ${W} ${H}" style="display:block;opacity:.7"><path d="${d}" fill="none" stroke="#3F83D1" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
 }
 
 // ════════════════════════════════
@@ -2415,7 +2415,7 @@ document.querySelectorAll('.cl-filter-btn').forEach(b => {
 });
 const clObserver = new MutationObserver(() => {
   document.querySelectorAll('.cl-filter-btn').forEach(b => {
-    if (b.classList.contains('active')) { b.style.cssText='background:#EDE9FF;color:#7A75BB;border:1.5px solid #C4BFEA;font-weight:600;transition:all .15s;padding:4px 10px;border-radius:6px;font-size:12px;cursor:pointer;'; }
+    if (b.classList.contains('active')) { b.style.cssText='background:#E8F1FC;color:#2B68AE;border:1.5px solid #C4BFEA;font-weight:600;transition:all .15s;padding:4px 10px;border-radius:6px;font-size:12px;cursor:pointer;'; }
     else { b.style.cssText='background:#F1F5F9;color:#64748B;border:1.5px solid transparent;font-weight:500;transition:all .15s;padding:4px 10px;border-radius:6px;font-size:12px;cursor:pointer;'; }
   });
 });
@@ -2441,7 +2441,7 @@ onReady(() => {
   document.querySelectorAll('.cl-filter-btn').forEach(b => {
     const isActive = b.dataset.f === clFilter;
     b.style.cssText = isActive
-      ? 'background:#EDE9FF;color:#7A75BB;border:1.5px solid #C4BFEA;font-weight:600;transition:all .15s;padding:4px 10px;border-radius:6px;font-size:12px;cursor:pointer;'
+      ? 'background:#E8F1FC;color:#2B68AE;border:1.5px solid #C4BFEA;font-weight:600;transition:all .15s;padding:4px 10px;border-radius:6px;font-size:12px;cursor:pointer;'
       : 'background:#F1F5F9;color:#64748B;border:1.5px solid transparent;font-weight:500;transition:all .15s;padding:4px 10px;border-radius:6px;font-size:12px;cursor:pointer;';
   });
   render();

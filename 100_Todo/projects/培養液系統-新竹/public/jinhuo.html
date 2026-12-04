@@ -5,10 +5,10 @@
 <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
 <title>培養液管理系統 — 進貨記錄</title>
 <link rel="manifest" href="manifest.json">
-<meta name="theme-color" content="#9590D0">
+<meta name="theme-color" content="#3F83D1">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="default">
-<link rel="stylesheet" href="design.css">
+<link rel="stylesheet" href="design.css?v=2">
 <script src="https://cdn.tailwindcss.com"></script>
 <script src="tailwind-config.js"></script>
 <link href="https://fonts.googleapis.com/css2?family=Figtree:wght@400;500;600;700&family=Noto+Sans+TC:wght@300;400;500;700&display=swap" rel="stylesheet">
@@ -34,13 +34,13 @@
   body { background:#F8FAFC; }
 
   .vendor-group { background:white; border-radius:14px; border:1px solid #E2E8F0; overflow:hidden; }
-  .vendor-group-header { padding:11px 16px; background:#F8F7FD; border-bottom:1px solid #E2E4F4; display:flex; align-items:center; justify-content:space-between; }
+  .vendor-group-header { padding:11px 16px; background:#F8F7FD; border-bottom:1px solid #DDE7F5; display:flex; align-items:center; justify-content:space-between; }
   .record-row { padding:13px 16px; border-bottom:1px solid #F1F5F9; }
   .record-row:last-child { border-bottom:none; }
 
   /* FAB */
-  #fab { position:fixed; bottom:24px; right:24px; width:56px; height:56px; border-radius:50%; background:#9590D0; color:white; box-shadow:0 4px 16px rgba(149,144,208,.45); display:flex; align-items:center; justify-content:center; cursor:pointer; z-index:30; transition:transform .15s,background .15s; font-size:24px; }
-  #fab:hover { background:#7A75BB; transform:scale(1.08); }
+  #fab { position:fixed; bottom:24px; right:24px; width:56px; height:56px; border-radius:50%; background:#3F83D1; color:white; box-shadow:0 4px 16px rgba(63,131,209,.45); display:flex; align-items:center; justify-content:center; cursor:pointer; z-index:30; transition:transform .15s,background .15s; font-size:24px; }
+  #fab:hover { background:#2B68AE; transform:scale(1.08); }
   @media(min-width:768px){ #fab { display:none; } }
 
   /* Scan modal */
@@ -69,10 +69,10 @@
   .tab-btn { flex:1; padding:10px 4px; font-size:14px; font-weight:600; color:#94A3B8;
              border:none; background:none; cursor:pointer; transition:color .15s;
              border-bottom:2px solid transparent; margin-bottom:-2px; }
-  .tab-btn.active { color:#9590D0; border-bottom-color:#9590D0; }
+  .tab-btn.active { color:#3F83D1; border-bottom-color:#3F83D1; }
 
   /* ── Pending task card ── */
-  .pending-card { background:white; border:1px solid #E2E4F4; border-radius:12px;
+  .pending-card { background:white; border:1px solid #DDE7F5; border-radius:12px;
                   padding:12px 14px; margin-bottom:10px;
                   box-shadow:0 1px 4px rgba(0,0,0,.05); }
   .pending-card-meta { font-size:11px; color:#94A3B8; margin-bottom:6px; display:flex;
@@ -119,7 +119,7 @@
     font-size:15px; font-family:'Noto Sans TC',sans-serif; background:white;
     transition:border-color .15s; outline:none; min-height:42px; color:#0F172A;
   }
-  .sc-input:focus { border-color:#9590D0; box-shadow:0 0 0 3px rgba(149,144,208,.12); }
+  .sc-input:focus { border-color:#3F83D1; box-shadow:0 0 0 3px rgba(63,131,209,.12); }
   select.sc-input {
     appearance:none;
     background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' fill='none' viewBox='0 0 24 24' stroke='%2394A3B8' stroke-width='2'%3E%3Cpath stroke-linecap='round' stroke-linejoin='round' d='M19 9l-7 7-7-7'/%3E%3C/svg%3E");
@@ -202,7 +202,7 @@
 <div id="nav-overlay" onclick="closeNav()"></div>
 <div id="nav-drawer">
   <div class="flex items-center gap-2 px-2 mb-4 pb-4 border-b border-slate-100">
-    <img src="icon-192.png" class="w-7 h-7 rounded-lg" alt="logo">
+    <img src="icon-192.png?v=2" class="w-7 h-7 rounded-lg" alt="logo">
     <span class="heading font-semibold text-slate-800 text-sm">培養液管理系統</span>
   </div>
   <div class="space-y-0.5">
@@ -227,7 +227,7 @@
     <button class="md:hidden w-9 h-9 flex items-center justify-center rounded-lg hover:bg-slate-100 text-slate-500 transition-colors" onclick="openNav()">
       <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 6h16M4 12h16M4 18h16"/></svg>
     </button>
-    <img src="icon-192.png" class="w-7 h-7 rounded-lg flex-shrink-0" alt="logo">
+    <img src="icon-192.png?v=2" class="w-7 h-7 rounded-lg flex-shrink-0" alt="logo">
     <span class="font-heading font-semibold text-slate-800 text-base">培養液管理系統</span>
   </div>
   <div class="flex items-center gap-3">
@@ -652,7 +652,7 @@
   </div>
 </div>
 
-<script src="shared.js?v=26"></script>
+<script src="shared.js?v=27"></script>
 <script>
 
 // ── 人員名單（先用 shared.js 內建預設，Firebase ready 後嘗試改用 staff_config；本頁人員選單是動態產生，故不需要 repaint 函式）──

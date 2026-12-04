@@ -5,10 +5,10 @@
 <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
 <title>培養液管理系統 — 盤點管理</title>
 <link rel="manifest" href="manifest.json">
-<meta name="theme-color" content="#9590D0">
+<meta name="theme-color" content="#3F83D1">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="default">
-<link rel="stylesheet" href="design.css">
+<link rel="stylesheet" href="design.css?v=2">
 <script src="https://cdn.tailwindcss.com"></script>
 <script src="tailwind-config.js"></script>
 <link href="https://fonts.googleapis.com/css2?family=Figtree:wght@400;500;600;700&family=Noto+Sans+TC:wght@300;400;500;700&display=swap" rel="stylesheet">
@@ -39,7 +39,7 @@
     background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='8' viewBox='0 0 12 8'%3E%3Cpath d='M1 1l5 5 5-5' stroke='%239590D0' stroke-width='1.5' fill='none' stroke-linecap='round'/%3E%3C/svg%3E");
     background-repeat:no-repeat; background-position:right 10px center; padding-right:28px;
   }
-  .staff-select:focus { border-color:#9590D0; }
+  .staff-select:focus { border-color:#3F83D1; }
 
   /* ════ 盤點管理 ════ */
   .pd-group-card { background:#fff; border-radius:16px; box-shadow:0 1px 4px rgba(0,0,0,.06); margin-bottom:10px; overflow:hidden; }
@@ -59,16 +59,16 @@
     background:#F8FAFC; color:#0F172A; outline:none; flex-shrink:0;
     transition:border-color .15s, background .15s;
   }
-  .pd-num-input:focus { border-color:#9590D0; background:#fff; }
+  .pd-num-input:focus { border-color:#3F83D1; background:#fff; }
   .pd-note-input {
     flex:1; min-width:70px; height:36px; font-size:12px;
     border:1.5px solid #E2E8F0; border-radius:8px;
     background:#F8FAFC; color:#475569; padding:0 8px; outline:none;
     font-family:'Noto Sans TC',sans-serif;
   }
-  .pd-note-input:focus { border-color:#9590D0; background:#fff; }
+  .pd-note-input:focus { border-color:#3F83D1; background:#fff; }
   .pd-note-toggle {
-    font-size:11px; color:#9590D0; background:#F5F3FF;
+    font-size:11px; color:#3F83D1; background:#F5F3FF;
     border:1px solid #C4B5FD; border-radius:8px; padding:3px 8px;
     cursor:pointer; flex-shrink:0; white-space:nowrap; line-height:1.4;
   }
@@ -76,7 +76,7 @@
   .pd-batch-info { font-size:11px; color:#CBD5E1; font-style:italic; flex:1; text-align:center; }
   .pd-badge { font-size:11px; font-weight:700; border-radius:99px; padding:3px 9px; min-width:38px; text-align:center; white-space:nowrap; flex-shrink:0; }
   .pd-progress-bar { height:5px; border-radius:99px; background:#E2E8F0; overflow:hidden; }
-  .pd-progress-fill { height:100%; border-radius:99px; background:#9590D0; transition:width .3s ease; }
+  .pd-progress-fill { height:100%; border-radius:99px; background:#3F83D1; transition:width .3s ease; }
   .pd-result-row { display:flex; align-items:center; gap:8px; padding:9px 14px; border-top:1px solid #F8FAFC; }
   .pd-result-name { flex:1; font-size:14px; color:#0F172A; font-weight:500; }
   .pd-result-detail { font-size:12px; color:#94A3B8; white-space:nowrap; }
@@ -91,7 +91,7 @@
 <!-- ── Mobile Nav Drawer ── -->
 <div id="nav-drawer">
   <div class="flex items-center gap-2 px-2 mb-4 pb-4 border-b border-slate-100">
-    <img src="icon-192.png" class="w-7 h-7 rounded-lg" alt="logo">
+    <img src="icon-192.png?v=2" class="w-7 h-7 rounded-lg" alt="logo">
     <span class="font-heading font-semibold text-slate-800 text-sm">培養液管理系統</span>
   </div>
   <div class="space-y-0.5">
@@ -116,7 +116,7 @@
     <button class="md:hidden w-9 h-9 flex items-center justify-center rounded-lg hover:bg-slate-100 text-slate-500 transition-colors" onclick="openNav()">
       <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 6h16M4 12h16M4 18h16"/></svg>
     </button>
-    <img src="icon-192.png" class="w-7 h-7 rounded-lg flex-shrink-0" alt="logo">
+    <img src="icon-192.png?v=2" class="w-7 h-7 rounded-lg flex-shrink-0" alt="logo">
     <span class="font-heading font-semibold text-slate-800 text-base">培養液管理系統</span>
   </div>
   <div class="flex items-center gap-3">
@@ -172,7 +172,7 @@
     <div class="text-xs text-slate-400 mb-2">填入目前架上實際庫存量</div>
     <div class="flex items-center justify-between mb-2">
       <div class="text-sm text-slate-600">
-        已填 <span id="pd-filled" class="font-bold tabular" style="color:#9590D0">0</span>
+        已填 <span id="pd-filled" class="font-bold tabular" style="color:#3F83D1">0</span>
         <span class="text-slate-400"> / 共 <span id="pd-total" class="tabular">0</span> 項</span>
       </div>
       <button onclick="resetPandian()" class="text-xs text-slate-400 underline underline-offset-2">重置草稿</button>
@@ -226,7 +226,7 @@
 
 <div id="toast"></div>
 
-<script src="shared.js?v=26"></script>
+<script src="shared.js?v=27"></script>
 <script>
 
 // 填充盤點人選單（先用 shared.js 內建預設立即渲染，Firebase ready 後嘗試改用 staff_config）

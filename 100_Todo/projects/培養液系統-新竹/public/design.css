@@ -8,11 +8,11 @@
    ════════════════════════════════════════ */
 :root {
   /* Primary */
-  --color-primary:        #9590D0;
-  --color-primary-light:  #BDB8E8;
-  --color-primary-dark:   #7A75BB;
-  --color-primary-xlight: #EDE9FF;
-  --color-secondary:      #E2E4F4;
+  --color-primary:        #3F83D1;
+  --color-primary-light:  #8DB6E8;
+  --color-primary-dark:   #2B68AE;
+  --color-primary-xlight: #E8F1FC;
+  --color-secondary:      #DDE7F5;
 
   /* Semantic state：bg / text */
   --color-ok-bg:       #DCFCE7;  --color-ok-text:       #166534;
@@ -66,8 +66,8 @@ h1, h2, h3, .heading, .font-heading {
   user-select: none;
   text-decoration: none;
 }
-.sidebar-link:hover  { background: #EDE9FF; color: var(--color-primary-dark); }
-.sidebar-link.active { background: #EDE9FF; color: var(--color-primary-dark); font-weight: 600; }
+.sidebar-link:hover  { background: #E8F1FC; color: var(--color-primary-dark); }
+.sidebar-link.active { background: #E8F1FC; color: var(--color-primary-dark); font-weight: 600; }
 .sidebar-link svg    { width: 18px; height: 18px; flex-shrink: 0; }
 
 

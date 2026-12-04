@@ -4,18 +4,18 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
 <title>培養液管理系統 — 後台設定</title>
-<meta name="theme-color" content="#9590D0">
-<link rel="stylesheet" href="design.css">
+<meta name="theme-color" content="#3F83D1">
+<link rel="stylesheet" href="design.css?v=2">
 <script src="https://cdn.tailwindcss.com"></script>
 <script src="tailwind-config.js"></script>
 <link href="https://fonts.googleapis.com/css2?family=Figtree:wght@400;500;600;700&family=Noto+Sans+TC:wght@300;400;500;700&display=swap" rel="stylesheet">
 <script src="design.js" defer></script>
 <!-- 引入 shared.js 是為了共用 GLOBAL_SETTINGS／DEFAULT_OIL_FORMULA／DEFAULT_HEPES_FORMULA 這幾個預設值常數，避免跟 gupan.html 各自維護一份、改一邊忘改另一邊；admin.html 本身的品項/人員/廠商資料仍各自從 Firestore 讀，不吃 shared.js 的 PRODUCTS/STAFF_LIST -->
-<script src="shared.js?v=26"></script>
+<script src="shared.js?v=27"></script>
 <style>
   .admin-tab { display:flex; align-items:center; gap:8px; padding:9px 12px; border-radius:var(--r-sm); font-size:13.5px; font-weight:500; color:#64748B; cursor:pointer; transition:background .15s,color .15s; }
   .admin-tab:hover  { background:#F1F5F9; }
-  .admin-tab.active { background:#EDE9FF; color:var(--color-primary-dark); font-weight:600; }
+  .admin-tab.active { background:#E8F1FC; color:var(--color-primary-dark); font-weight:600; }
   .admin-tab svg { width:16px; height:16px; flex-shrink:0; }
   .admin-panel { display:none; }
   .admin-panel.active { display:block; }
@@ -24,7 +24,7 @@
   .admin-table td { padding:8px 10px; border-bottom:1px solid #F8FAFC; font-size:13.5px; vertical-align:middle; }
   .admin-table tbody tr:hover td { background:#FAFAFA; }
   .field-input { width:100%; padding:6px 9px; border:1px solid #E2E8F0; border-radius:8px; font-size:13px; background:#fff; }
-  .field-input:focus { outline:none; border-color:var(--color-primary); box-shadow:0 0 0 3px rgba(149,144,208,.15); }
+  .field-input:focus { outline:none; border-color:var(--color-primary); box-shadow:0 0 0 3px rgba(63,131,209,.15); }
   .field-input[readonly] { background:#F8FAFC; color:#94A3B8; }
   .field-label { font-size:12px; font-weight:600; color:#475569; margin-bottom:4px; display:block; }
   .toggle { position:relative; display:inline-block; width:38px; height:22px; flex-shrink:0; }
@@ -57,7 +57,7 @@
 <div id="login-screen" class="fixed inset-0 z-50 flex items-center justify-center bg-slate-50 px-4">
   <div class="card w-full" style="max-width:360px">
     <div class="flex flex-col items-center mb-5">
-      <img src="icon-192.png" class="w-10 h-10 rounded-xl mb-2" alt="logo">
+      <img src="icon-192.png?v=2" class="w-10 h-10 rounded-xl mb-2" alt="logo">
       <h1 class="heading font-semibold text-slate-800 text-base">培養液管理系統 · 後台設定</h1>
       <p class="text-xs text-slate-400 mt-1">僅限管理員帳號登入</p>
     </div>
@@ -73,7 +73,7 @@
 
 <header class="fixed top-0 left-0 right-0 h-14 bg-white border-b border-slate-200 flex items-center justify-between px-4 z-30 shadow-sm">
   <div class="flex items-center gap-3">
-    <img src="icon-192.png" class="w-7 h-7 rounded-lg" alt="logo">
+    <img src="icon-192.png?v=2" class="w-7 h-7 rounded-lg" alt="logo">
     <span class="heading font-semibold text-slate-800 text-base">培養液管理系統 · 後台設定</span>
     <span class="badge-info text-[10px]" id="env-badge"></span>
   </div>

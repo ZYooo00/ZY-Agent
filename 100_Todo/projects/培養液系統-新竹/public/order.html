@@ -5,10 +5,10 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>培養液管理系統 — 訂貨管理</title>
   <link rel="manifest" href="manifest.json">
-  <meta name="theme-color" content="#9590D0">
+  <meta name="theme-color" content="#3F83D1">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="default">
-  <link rel="stylesheet" href="design.css">
+  <link rel="stylesheet" href="design.css?v=2">
   <script src="https://cdn.tailwindcss.com"></script>
   <script src="tailwind-config.js"></script>
   <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+TC:wght@400;500;600&family=Figtree:wght@400;500;600;700&display=swap" rel="stylesheet" />
@@ -45,11 +45,11 @@
       background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='8' viewBox='0 0 12 8'%3E%3Cpath d='M1 1l5 5 5-5' stroke='%239590D0' stroke-width='1.5' fill='none' stroke-linecap='round'/%3E%3C/svg%3E");
       background-repeat:no-repeat; background-position:right 10px center; padding-right:28px;
     }
-    .staff-select:focus { border-color:#9590D0; }
+    .staff-select:focus { border-color:#3F83D1; }
 
     .vendor-header {
       display: flex; align-items: center; justify-content: space-between;
-      padding: 12px 16px; background: #F8F7FD; border-bottom: 1px solid #E2E4F4;
+      padding: 12px 16px; background: #F8F7FD; border-bottom: 1px solid #DDE7F5;
     }
 
     .order-table { width: 100%; border-collapse: collapse; }
@@ -78,8 +78,8 @@
       border: 1px solid #e2e8f0; font-size: 14px; background: white;
       transition: border-color 0.15s; outline: none;
     }
-    .order-input:focus { border-color: #9590D0; box-shadow: 0 0 0 2px rgba(149,144,208,0.15); }
-    .order-input:not(:placeholder-shown) { border-color: #9590D0; background: #F8F7FD; font-weight: 600; color: #9590D0; }
+    .order-input:focus { border-color: #3F83D1; box-shadow: 0 0 0 2px rgba(63,131,209,0.15); }
+    .order-input:not(:placeholder-shown) { border-color: #3F83D1; background: #F8F7FD; font-weight: 600; color: #3F83D1; }
 
     .stub-page {
       display: flex; flex-direction: column; align-items: center;
@@ -103,7 +103,7 @@
   <div id="nav-drawer">
     <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:16px;padding:0 4px">
       <div style="display:flex;align-items:center;gap:8px">
-        <img src="icon-192.png" style="width:28px;height:28px;border-radius:8px" alt="logo">
+        <img src="icon-192.png?v=2" style="width:28px;height:28px;border-radius:8px" alt="logo">
         <span style="font-weight:600;font-size:14px;color:#1e293b">培養液管理系統</span>
       </div>
       <button onclick="closeNav()" style="padding:4px;border-radius:8px;border:none;background:none;cursor:pointer;color:#94a3b8">
@@ -148,7 +148,7 @@
       <button class="md:hidden w-9 h-9 flex items-center justify-center rounded-lg hover:bg-slate-100 text-slate-500 transition-colors" onclick="openNav()">
         <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 6h16M4 12h16M4 18h16"/></svg>
       </button>
-      <img src="icon-192.png" class="w-7 h-7 rounded-lg flex-shrink-0" alt="logo">
+      <img src="icon-192.png?v=2" class="w-7 h-7 rounded-lg flex-shrink-0" alt="logo">
       <span class="font-heading font-semibold text-slate-800 text-base">培養液管理系統</span>
     </div>
     <div class="flex items-center gap-3">
@@ -327,7 +327,7 @@
     </main>
   </div>
 
-  <script src="shared.js?v=26"></script>
+  <script src="shared.js?v=27"></script>
   <script>
   // ═══════════════════════════════════════════════════════════════
   // MEDIUM_CONFIG — 培養液批次訂購（LifeGlobal / Vitrolife）

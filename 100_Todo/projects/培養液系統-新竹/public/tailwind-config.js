@@ -7,12 +7,12 @@ tailwind.config = {
     extend: {
       colors: {
         primary: {
-          DEFAULT: '#9590D0',
-          light:   '#BDB8E8',
-          dark:    '#7A75BB',
-          xlight:  '#EDE9FF',
+          DEFAULT: '#3F83D1',
+          light:   '#8DB6E8',
+          dark:    '#2B68AE',
+          xlight:  '#E8F1FC',
         },
-        secondary: '#E2E4F4',
+        secondary: '#DDE7F5',
       },
       fontFamily: {
         sans:    ['Noto Sans TC', 'sans-serif'],

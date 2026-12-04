@@ -5,10 +5,10 @@
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>培養液管理系統 — 明日備盤</title>
 <link rel="manifest" href="manifest.json">
-<meta name="theme-color" content="#9590D0">
+<meta name="theme-color" content="#3F83D1">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="default">
-<link rel="stylesheet" href="design.css">
+<link rel="stylesheet" href="design.css?v=2">
 <script src="https://cdn.tailwindcss.com"></script>
 <script src="tailwind-config.js"></script>
 <link href="https://fonts.googleapis.com/css2?family=Figtree:wght@400;500;600;700&family=Noto+Sans+TC:wght@300;400;500;700&display=swap" rel="stylesheet">
@@ -104,7 +104,7 @@
   .cell-gxtl { background:#EEF0FB; }
   .cell-na   { background:#F8FAFC; color:#CBD5E1; }
 
-  input[type=radio] { accent-color:#9590D0; width:16px; height:16px; cursor:pointer; }
+  input[type=radio] { accent-color:#3F83D1; width:16px; height:16px; cursor:pointer; }
   input[type=number], input[type=text], input[type=date], select { font-family:'Noto Sans TC',sans-serif; }
 
   .right-col::-webkit-scrollbar { width:4px; }
@@ -151,7 +151,7 @@
 <div id="nav-drawer">
   <div class="flex items-center justify-between mb-4 px-1">
     <div class="flex items-center gap-2">
-      <img src="icon-192.png" class="w-7 h-7 rounded-lg" alt="logo">
+      <img src="icon-192.png?v=2" class="w-7 h-7 rounded-lg" alt="logo">
       <span class="font-heading font-semibold text-slate-800 text-sm">培養液管理系統</span>
     </div>
     <button onclick="closeNav()" class="p-1 rounded-lg text-slate-400 hover:text-slate-600 hover:bg-slate-100">
@@ -196,7 +196,7 @@
     <button class="md:hidden w-9 h-9 flex items-center justify-center rounded-lg hover:bg-slate-100 text-slate-500 transition-colors" onclick="openNav()">
       <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 6h16M4 12h16M4 18h16"/></svg>
     </button>
-    <img src="icon-192.png" class="w-7 h-7 rounded-lg flex-shrink-0" alt="logo">
+    <img src="icon-192.png?v=2" class="w-7 h-7 rounded-lg flex-shrink-0" alt="logo">
     <span class="font-heading font-semibold text-slate-800 text-base">培養液管理系統</span>
   </div>
   <div class="flex items-center gap-3">
@@ -616,7 +616,7 @@
   </div>
 </div>
 
-<script src="shared.js?v=26"></script>
+<script src="shared.js?v=27"></script>
 <script>
 // ── 填充備盤人員選單（先用 shared.js 內建預設立即渲染，Firebase ready 後嘗試改用 staff_config）──
 let EFFECTIVE_STAFF_LIST = (typeof STAFF_LIST !== 'undefined' ? STAFF_LIST : []);
