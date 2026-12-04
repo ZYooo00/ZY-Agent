@@ -514,7 +514,7 @@ function computeData(jinAll, clAll, orderDocs, products, today) {
     const iv = opened90 >= 3 ? +(90 / opened90).toFixed(2) : (p.openExpiryDays || 7);
     stockLots.push({ id: pid, lot: '（已開封那瓶）', unopened: 0, remaining: p.bottleVol / 2, exp: today, openExp: null });
     // 交期（有效資料的中位數）
-    const leads = recs.filter(r => r.orderedAt && r.receivedAt > normD(r.orderedAt)).map(r => dDiff(normD(r.orderedAt), r.receivedAt)).filter(x => x > 0).sort((a, b) => a - b);
+    const leads = recs.slice().sort((x, y) => (x.receivedAt < y.receivedAt ? -1 : 1)).filter(r => r.orderedAt && r.receivedAt > normD(r.orderedAt)).map(r => dDiff(normD(r.orderedAt), r.receivedAt)).filter(x => x > 0);
     const recent = leads.slice(-4);
     const lead = recent.length ? Math.round(recent.slice().sort((a, b) => a - b)[recent.length >> 1]) : 20;
     calc[pid] = { name: p.name + '（' + p.vendor + '）', iv, vol: p.bottleVol, life: p.openExpiryDays || 7, lead, leadMax: leads.length ? Math.max(...recent) : lead + 7, shelf: p.vendor === '弘優' ? 70 : undefined };
