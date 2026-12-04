@@ -18,7 +18,7 @@ var CONFIG = {
 var FIRESTORE_BASE = 'https://firestore.googleapis.com/v1/projects/' + CONFIG.project + '/databases/(default)/documents';
 
 // ── 品項主檔（跳過 hidden / paused，只保留需要監控的品項）───────────
-var PRODUCTS = [
+var PRODUCTS_FALLBACK = [
   // 培養液（8 項）
   { id:'givf',     name:'Gx-IVF',             vendor:'亞樸', unit:'瓶', gupanId:'m-givf',   target:2, reorderQty:10,  expiryWarnDays:null, needQC:false },
   { id:'gxtl',     name:'GxTL',               vendor:'亞樸', unit:'瓶', gupanId:'m-gxtl',   target:2, reorderQty:8,   expiryWarnDays:null, needQC:false },
@@ -63,6 +63,54 @@ var PRODUCTS = [
   { id:'coda',     name:'Coda Filter K-730', vendor:'磊柏', unit:'個', gupanId:'b-cf',     target:3, reorderQty:3,   expiryWarnDays:null, needQC:false },
   { id:'orifl',    name:'Origio Filter',     vendor:'億宸', unit:'個', gupanId:'b-of',     target:2, reorderQty:10,  expiryWarnDays:null, needQC:false },
 ];
+
+// ── 品項主檔：平常從後台（Firestore products_config）即時讀取，不再依賴上面寫死的清單 ──
+// 後台讀不到、或讀到的品項太少時，才退回使用上面的備用清單（PRODUCTS_FALLBACK）
+var PRODUCTS = PRODUCTS_FALLBACK;
+
+function refreshProducts() {
+  try {
+    var rows = firestoreQuery('products_config', null, 500);
+    var list = rows
+      .filter(function(r) { return r.id && r.active !== false && !r.hidden && !r.paused; })
+      .map(function(r) {
+        return {
+          id:             r.id,
+          name:           r.name,
+          vendor:         r.vendor,
+          unit:           r.unit,
+          gupanId:        r.gupanId || null,
+          target:         (r.target === undefined ? null : r.target),
+          reorderQty:     (r.reorderQty === undefined ? null : r.reorderQty),
+          expiryWarnDays: (r.expiryWarnDays === undefined ? null : r.expiryWarnDays),
+          needQC:         !!r.needQC,
+          group:          r.group || null,
+          bottleVol:      (r.bottleVol === undefined ? null : r.bottleVol)
+        };
+      });
+    if (list.length >= 10) {
+      PRODUCTS = list;
+      Logger.log('品項主檔：已從後台讀取 ' + list.length + ' 項');
+      return;
+    }
+    Logger.log('警告：後台品項只讀到 ' + list.length + ' 項，改用備用清單');
+  } catch (e) {
+    Logger.log('警告：讀取後台品項失敗（' + e.message + '），改用備用清單');
+  }
+  PRODUCTS = PRODUCTS_FALLBACK;
+}
+
+// 手動測試：在編輯器選這個函式按「執行」，看日誌確認安全庫存數字是否跟後台一致
+function testRefreshProducts() {
+  refreshProducts();
+  var keys = ['givf', 'gxtl', 'glue', 'h5gt', 'hepes', 'oil'];
+  PRODUCTS.forEach(function(p) {
+    if (keys.indexOf(p.id) >= 0) {
+      Logger.log(p.name + '：安全庫存 ' + p.target + '、建議訂量 ' + p.reorderQty);
+    }
+  });
+  Logger.log('共 ' + PRODUCTS.length + ' 個品項（來源：' + (PRODUCTS === PRODUCTS_FALLBACK ? '備用清單' : '後台') + '）');
+}
 
 // ════════════════════════════════════════════════════════════════════
 // Firestore REST API 工具函數
@@ -731,6 +779,7 @@ function buildEmail(critical, expiry, pendingDelay, qcOverdue, disposal, todaySt
 // ════════════════════════════════════════════════════════════════════
 
 function sendDailyAlert() {
+  refreshProducts();
   var tz       = 'Asia/Taipei';
   var todayStr = Utilities.formatDate(new Date(), tz, 'yyyy-MM-dd');
 
@@ -830,6 +879,7 @@ function testAlert() {
 
 // 強制發送：跳過所有頻率控制，用於手動記錄當下完整狀態
 function forceAlert() {
+  refreshProducts();
   var tz       = 'Asia/Taipei';
   var todayStr = Utilities.formatDate(new Date(), tz, 'yyyy-MM-dd');
   try {
@@ -1014,6 +1064,7 @@ function testCheckBeipanSubmitted() {
 
 // 測試待報廢通報邏輯（不發信，只印 Log）
 function testDisposalAlerts() {
+  refreshProducts();
   var tz       = 'Asia/Taipei';
   var todayStr = Utilities.formatDate(new Date(), tz, 'yyyy-MM-dd');
   var beipan    = getLatestBeipan();
@@ -1115,6 +1166,7 @@ function buildMonthlyReportEmail(monthBoundaries, monthChangelogs, todayStr) {
 }
 
 function sendMonthlyUsageReport() {
+  refreshProducts();
   var tz       = 'Asia/Taipei';
   var todayStr = Utilities.formatDate(new Date(), tz, 'yyyy-MM-dd');
   try {
