@@ -442,8 +442,10 @@ function calcOne(pid, orderDate, expStr, nextOrder, lead) {
   const nextArr = pd(nextOrder) + lead * DAY;
   const need = Math.max(0, Math.ceil((nextArr - Math.max(U, arrive)) / iv));
   let usable = null, sug = null;
-  if (E) { usable = Math.max(0, Math.floor((E - Math.max(U, arrive)) / iv) + 1); sug = Math.min(usable, need); }
-  return { U, arrive, gap: Math.max(0, Math.round((arrive - U) / DAY)), need, usable, sug, doomed, E, nextArr };
+  // 緩衝：補上「最慢交期 − 中位交期」那段天數所需瓶數（至少 1 瓶）
+  const buf = c.leadMax ? Math.max(1, Math.ceil((c.leadMax - c.lead) / c.iv)) : 0;
+  if (E) { usable = Math.max(0, Math.floor((E - Math.max(U, arrive)) / iv) + 1); sug = need > 0 ? Math.min(usable, need + buf) : 0; }
+  return { U, arrive, gap: Math.max(0, Math.round((arrive - U) / DAY)), need, buf, usable, sug, doomed, E, nextArr };
 }
 function renderCalc() {
   const today = DATA.today;
@@ -464,7 +466,7 @@ function renderCalc() {
       + '<td>' + mdw(r.U) + '</td><td>' + (r.gap || '—') + '</td>'
       + '<td>' + (r.usable === null ? '<span class="muted">—</span>' : '<b>' + r.usable + '</b> 瓶（至 ' + mdw(r.E) + '）') + '</td>'
       + '<td>' + r.need + ' 瓶</td>'
-      + '<td>' + (r.sug === null ? '<span class="muted">—</span>' : '<span class="badge b-g" style="font-size:15px">' + r.sug + ' 瓶</span>' + (r.usable < r.need ? '<br><span class="warn" style="font-size:11.5px">效期限制，不夠撐到下批</span>' : '')) + '</td>'
+      + '<td>' + (r.sug === null ? '<span class="muted">—</span>' : '<span class="badge b-g" style="font-size:15px">' + r.sug + ' 瓶</span>' + (r.buf && r.sug > 0 ? '<br><span class="muted" style="font-size:11.5px">含緩衝 ' + Math.min(r.buf, r.sug) + ' 瓶</span>' : '') + (r.usable < r.need + (r.buf || 0) && r.need > 0 ? '<br><span class="warn" style="font-size:11.5px">效期限制，不夠撐到下批</span>' : '')) + '</td>'
       + '<td class="l" style="white-space:normal;min-width:220px">' + (warn.join('<br>') || '<span class="muted">—</span>') + '</td></tr>';
   });
   const tb = document.getElementById('tCalc'); tb.innerHTML = h;
@@ -474,7 +476,8 @@ function renderCalc() {
   document.getElementById('calcNotes').innerHTML = '<b>怎麼看這張表</b><ul>'
     + '<li>「下次下單日」預設為下單日＋30 天；你下次想訂的日子不同，就直接改。</li>'
     + '<li>「建議訂購」不是越多越好：超過「效期內最多開得完」的瓶數，開了也來不及用，就是損耗。</li>'
-    + '<li>交期不穩只會讓「何時到貨」不確定，不會改變該訂幾瓶；交期越不穩，下單越要提早，並留 1 瓶緩衝。</li>'
+    + '<li>交期不穩只會讓「何時到貨」不確定，不會改變該訂幾瓶；交期越不穩，下單越要提早。</li>'
+    + '<li>建議量已含「緩衝」：把最慢交期比中位交期多出來的天數換算成瓶數（至少 1 瓶），避免交期偏慢時斷貨。若效期不夠放下緩衝，會標示「效期限制」。</li>'
     + '<li>廠商實際出貨批號可能和效期表不同，到貨後用實際效期重填一次。</li></ul>';
 }
 
