@@ -34,8 +34,13 @@
   window.dispatchEvent(new CustomEvent('fb-ready'));
 </script>
 <style>
-#trk { --ink:#1e293b; --sub:#64748b; --line:#e2e8f0; --bg:#f8fafc; --blue:#3F83D1; --blue-l:#E8F1FC; --red:#dc2626; --amber:#d97706; --green:#16a34a; color:var(--ink); }
+#trk { --ink:#1e293b; --sub:#64748b; --line:#e2e8f0; --bg:#f8fafc; --blue:#7A75BB; --blue-l:#EDE9FF; --red:#dc2626; --amber:#d97706; --green:#16a34a; color:var(--ink); }
 #trk table { margin:0; } #trk h2 { font-size:16px; margin:28px 0 4px; font-weight:700; } #trk h3 { font-weight:700; }
+#trk .info{position:relative;display:inline-flex;align-items:center;justify-content:center;width:18px;height:18px;margin-left:8px;border-radius:50%;background:var(--blue);color:#fff;font-size:12px;font-weight:700;cursor:pointer;vertical-align:middle;outline:none}
+#trk .info .tip{display:none;position:absolute;left:26px;top:-6px;z-index:30;width:min(420px,80vw);background:#fff;color:var(--ink);border:1px solid var(--line);border-left:4px solid var(--blue);border-radius:8px;padding:10px 14px;font-size:13px;font-weight:400;line-height:1.6;box-shadow:0 6px 20px rgba(15,23,42,.15);text-align:left;cursor:default}
+#trk .info:hover .tip,#trk .info:focus .tip,#trk .info:focus-within .tip{display:block}
+#trk .tip ul{margin:4px 0 0 18px;padding:0}
+#trk .tip li{margin:3px 0}
   #trk * { box-sizing: border-box; }
   #trk .tabs { display:flex; gap:8px; margin:16px 0 8px; flex-wrap:wrap; align-items:center; }
   #trk .tab { border:1px solid var(--line); background:#fff; padding:8px 18px; border-radius:999px; cursor:pointer; font-size:14px; font-weight:600; color:var(--sub); }
@@ -51,14 +56,14 @@
   #trk .note { font-size:12.5px; color:var(--sub); margin:0 0 10px; }
   #trk .scroll { overflow-x:auto; background:#fff; border:1px solid var(--line); border-radius:12px; }
   #trk table { border-collapse:collapse; width:100%; font-size:13.5px; }
-  #trk th { background:var(--blue-l); color:#2B68AE; text-align:center; padding:9px 10px; font-weight:700; white-space:nowrap; border-bottom:1px solid var(--line); position:sticky; top:0; }
+  #trk th { background:var(--blue-l); color:#5B56A0; text-align:center; padding:9px 10px; font-weight:700; white-space:nowrap; border-bottom:1px solid var(--line); position:sticky; top:0; }
   #trk td { padding:9px 10px; border-bottom:1px solid #f1f5f9; text-align:center; white-space:nowrap; }
   #trk td.l, #trk th.l { text-align:left; }
   #trk tr:last-child td { border-bottom:none; }
   #trk tr.prog td { background:#fafcff; }
   #trk .lot { font-weight:700; }
   #trk .badge { display:inline-block; padding:1px 8px; border-radius:999px; font-size:11.5px; font-weight:600; }
-  #trk .b-prog { background:#E8F1FC; color:#2B68AE; }
+  #trk .b-prog { background:#EDE9FF; color:#5B56A0; }
   #trk .b-d { background:#ede9fe; color:#5b21b6; }
   #trk .b-g { background:#dcfce7; color:#166534; } .b-a { background:#fef3c7; color:#92400e; } .b-r { background:#fee2e2; color:#b91c1c; }
   #trk .muted { color:#94a3b8; }
@@ -70,7 +75,7 @@
   #trk .tlname { font-size:12.5px; font-weight:700; }
   #trk .track { position:relative; height:22px; background:#f1f5f9; border-radius:6px; }
   #trk .seg { position:absolute; top:0; height:22px; border-radius:4px; }
-  #trk .seg.wait { background:#cbd5e1; } .seg.use { background:var(--blue); } .seg.left { background:#bfdbfe; opacity:.7; }
+  #trk .seg.wait { background:#cbd5e1; } .seg.use { background:var(--blue); } .seg.left { background:#DDD8F5; opacity:.7; }
   #trk .tick { position:absolute; top:-3px; width:2px; height:28px; background:var(--red); }
   #trk .dot { position:absolute; top:5px; width:12px; height:12px; border-radius:50%; background:var(--red); border:2px solid #fff; transform:translateX(-6px); }
   #trk .today { position:absolute; top:-4px; height:30px; border-left:2px dashed #475569; }
@@ -174,10 +179,10 @@
       
   <div class="tabs" id="tabs"></div>
   <div id="pgOver">
-  <h2>④ 下單日 → 到貨日（交期）</h2>
+  <h2>④ 下單日 → 到貨日（交期）<span class="info" tabindex="0" title="怎麼看交期">!<span class="tip" id="leadNotes"></span></span></h2>
   <p class="note">以訂單單據上的下單日，對應進貨登記的到貨日。亞樸的三個品項（Gx-IVF、GxTL、Glue）放在同一張表，同一天下的單可以直接比較。</p>
   <div class="scroll"><table id="tLead"></table></div>
-  <div class="insight" id="leadNotes" style="margin-top:12px"></div>
+  
   <h3 style="font-size:14px;margin:18px 0 6px">弘優（H5GT）</h3>
   <div class="scroll"><table id="tLead2"></table></div>
 

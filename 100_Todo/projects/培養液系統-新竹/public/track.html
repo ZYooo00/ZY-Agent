@@ -36,6 +36,11 @@
 <style>
 #trk { --ink:#1e293b; --sub:#64748b; --line:#e2e8f0; --bg:#f8fafc; --blue:#3F83D1; --blue-l:#E8F1FC; --red:#dc2626; --amber:#d97706; --green:#16a34a; color:var(--ink); }
 #trk table { margin:0; } #trk h2 { font-size:16px; margin:28px 0 4px; font-weight:700; } #trk h3 { font-weight:700; }
+#trk .info{position:relative;display:inline-flex;align-items:center;justify-content:center;width:18px;height:18px;margin-left:8px;border-radius:50%;background:var(--blue);color:#fff;font-size:12px;font-weight:700;cursor:pointer;vertical-align:middle;outline:none}
+#trk .info .tip{display:none;position:absolute;left:26px;top:-6px;z-index:30;width:min(420px,80vw);background:#fff;color:var(--ink);border:1px solid var(--line);border-left:4px solid var(--blue);border-radius:8px;padding:10px 14px;font-size:13px;font-weight:400;line-height:1.6;box-shadow:0 6px 20px rgba(15,23,42,.15);text-align:left;cursor:default}
+#trk .info:hover .tip,#trk .info:focus .tip,#trk .info:focus-within .tip{display:block}
+#trk .tip ul{margin:4px 0 0 18px;padding:0}
+#trk .tip li{margin:3px 0}
   #trk * { box-sizing: border-box; }
   #trk .tabs { display:flex; gap:8px; margin:16px 0 8px; flex-wrap:wrap; align-items:center; }
   #trk .tab { border:1px solid var(--line); background:#fff; padding:8px 18px; border-radius:999px; cursor:pointer; font-size:14px; font-weight:600; color:var(--sub); }
@@ -174,10 +179,10 @@
       
   <div class="tabs" id="tabs"></div>
   <div id="pgOver">
-  <h2>④ 下單日 → 到貨日（交期）</h2>
+  <h2>④ 下單日 → 到貨日（交期）<span class="info" tabindex="0" title="怎麼看交期">!<span class="tip" id="leadNotes"></span></span></h2>
   <p class="note">以訂單單據上的下單日，對應進貨登記的到貨日。亞樸的三個品項（Gx-IVF、GxTL、Glue）放在同一張表，同一天下的單可以直接比較。</p>
   <div class="scroll"><table id="tLead"></table></div>
-  <div class="insight" id="leadNotes" style="margin-top:12px"></div>
+  
   <h3 style="font-size:14px;margin:18px 0 6px">弘優（H5GT）</h3>
   <div class="scroll"><table id="tLead2"></table></div>
 
