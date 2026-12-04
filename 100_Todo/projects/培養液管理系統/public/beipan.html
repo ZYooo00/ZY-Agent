@@ -18,7 +18,7 @@
   import { initFirebaseApp, saveBeipanSnapshot, appendKucunLog as fsLog, getJinhuoRecords, saveJinhuoRecord, getLatestBeipan, getBeipanHistory, getLatestGupan,
            acquireBeipanLock, heartbeatBeipanLock, releaseBeipanLock, subscribeBeipanLock,
            saveBeipanDraft, getBeipanDraft,
-           getManualKucunLogsAfter, getDishConfig, getReagentFormulaConfig, getStaffConfig, getProductsConfig } from './firebase-service.js?v=21';
+           getManualKucunLogsAfter, getDishConfig, getReagentFormulaConfig, getStaffConfig, getProductsConfig } from './firebase-service.js?v=22';
   import { getFirestore, doc, deleteDoc } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
   import { getApp } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js";
   try { await initFirebaseApp(); } catch(e) { console.error('[Firebase] 初始化失敗', e); }
@@ -616,7 +616,7 @@
   </div>
 </div>
 
-<script src="shared.js?v=24"></script>
+<script src="shared.js?v=25"></script>
 <script>
 // ── 填充備盤人員選單（先用 shared.js 內建預設立即渲染，Firebase ready 後嘗試改用 staff_config）──
 let EFFECTIVE_STAFF_LIST = (typeof STAFF_LIST !== 'undefined' ? STAFF_LIST : []);
@@ -1367,13 +1367,15 @@ async function initBatchesFromFirebase() {
         const baseUnopened = snap != null
           ? Math.max(0, snap.unopened + l.receivedAfterSnap - voidedQty)
           : l.totalReceived;
+        const liveUnopened = Math.max(0, baseUnopened + delta.unopenedDelta);
         return {
           lot: l.lot,
           expiry: l.expiry,
           openExpiry: snap?.openExpiryDate || null,
           openDate: snap?.openDate || null,
           remaining: snap != null ? snap.remaining : 0,  // mL 只由備盤 ✏️ 調整，kucun 不碰
-          unopened: Math.max(0, baseUnopened + delta.unopenedDelta),
+          unopened: liveUnopened,
+          _liveUnopened: liveUnopened,  // 草稿還原用的「最新庫存」基準，不隨備盤頁操作改變
           bottleVol: cfg.bottleVol || 0,
         };
       }).sort((a, b) => {
@@ -1527,6 +1529,8 @@ function getCardState(id) {
 // ── 自動儲存草稿 ──
 let _draftTimer = null;
 let _isDraftSaving = false;
+let _draftBaseSavedAt = '';   // 這個畫面載入／上次成功存檔時的雲端草稿 savedAt（存檔時拿來比對有沒有被別人更新）
+let _draftBlocked = false;    // true = 編輯權被接手或雲端草稿較新，這個畫面不得再寫入
 
 function getDraftDateStr() {
   const d = new Date();
@@ -1593,6 +1597,9 @@ async function saveDraft() {
     givf, givfKeys: givfDishes.map(d => d.key), matrix, bulkSmall, bulkLot, cards, batchData,
     gupanConfirmedToken: window._gupanConfirmedToken || null,
   };
+  // 已偵測到「編輯權被接手／雲端草稿較新」：這個畫面是舊的，不能再寫回雲端（也不寫本機，避免重整後讀到舊畫面）
+  if (_draftBlocked) return;
+
   const payloadJson = JSON.stringify(payload);
   localStorage.setItem(getDraftKey(), payloadJson);
 
@@ -1603,19 +1610,68 @@ async function saveDraft() {
     // batchData 裡有些欄位（例如 _calibratedFrom 沒設定時）會是 undefined，
     // JSON.stringify 會自動略過 undefined 欄位，Firestore setDoc 則會直接報錯拒絕整份寫入，
     // 用同一份已經序列化過的 JSON 字串重新 parse 回來，確保送進 Firestore 的物件裡不會有 undefined
-    await window._fb?.saveBeipanDraft?.(getDraftDateStr(), JSON.parse(payloadJson));
+    // owner / baseSavedAt：存檔當下由 Firestore Transaction 確認「我還持有編輯鎖」「雲端草稿沒有比我載入時更新」，
+    // 否則拒絕寫入（2026-12-03 Glue 055161 草稿被沒重新整理的舊畫面整份蓋回案例）
+    const newSavedAt = await window._fb?.saveBeipanDraft?.(
+      getDraftDateStr(), JSON.parse(payloadJson),
+      { owner: _lockCurrentStaff || undefined, baseSavedAt: _draftBaseSavedAt || '' }
+    );
+    if (newSavedAt) _draftBaseSavedAt = newSavedAt;
     setDraftAutosaveBadge(`自動儲存 ${hhmmNow()}`);
   } catch (e) {
-    console.warn('[beipan] 雲端草稿寫入失敗', e);
-    showToast('雲端儲存失敗，資料僅存本機', 'warn');
+    if (e && (e.code === 'lock-lost' || e.code === 'draft-conflict')) {
+      blockDraftSaving(e.code === 'lock-lost'
+        ? `編輯權已被 ${e.lockedBy || '其他人'} 接手`
+        : '雲端草稿已被其他人更新');
+    } else {
+      console.warn('[beipan] 雲端草稿寫入失敗', e);
+      showToast('雲端儲存失敗，資料僅存本機', 'warn');
+    }
   } finally {
     _isDraftSaving = false;
   }
 }
 
+// 這個畫面不能再存檔：停止自動儲存、表單變唯讀、顯示橫幅請使用者重新整理
+function blockDraftSaving(reason) {
+  if (_draftBlocked) return;
+  _draftBlocked = true;
+  clearTimeout(_draftTimer);
+  setBeipanFormDisabled(true);
+  showPageNotice('draft-blocked-banner', `⚠️ ${reason}，為避免覆蓋對方資料，這個畫面已停止儲存並改為唯讀。請按「重新整理」載入最新內容。`, 'bg-red-600', true);
+}
+
+// 畫面最上方的固定橫幅（訊息 + 重新整理按鈕）；同一個 id 只會出現一條
+function showPageNotice(id, text, bgCls, withReload) {
+  if (document.getElementById(id)) return;
+  const div = document.createElement('div');
+  div.id = id;
+  div.className = `fixed top-0 inset-x-0 z-[9999] ${bgCls} text-white text-sm px-4 py-2 flex items-center justify-center gap-3 shadow-lg`;
+  const span = document.createElement('span');
+  span.textContent = text;
+  div.appendChild(span);
+  if (withReload) {
+    const btn = document.createElement('button');
+    btn.textContent = '重新整理';
+    btn.className = 'bg-white text-slate-800 font-semibold rounded px-3 py-1 flex-shrink-0';
+    btn.onclick = async () => {
+      btn.disabled = true;
+      // 先把還沒存的內容存上去（被擋下的畫面不會寫入），再重新整理；已填內容會由雲端草稿還原
+      try { clearTimeout(_draftTimer); if (!_draftBlocked) await saveDraft(); } catch (e) {}
+      location.reload();
+    };
+    div.appendChild(btn);
+  }
+  document.body.appendChild(div);
+}
+
 async function loadDraft() {
   let draft = null;
   try { draft = await window._fb?.getBeipanDraft?.(getDraftDateStr()); } catch(e) { console.warn('[beipan] 雲端草稿讀取失敗', e); }
+  // 記下這次載入的雲端草稿版本，之後每次存檔都拿它跟雲端比對；重新載入（含強制接手）代表重新取得最新版本
+  _draftBaseSavedAt = draft?.savedAt || '';
+  _draftBlocked = false;
+  document.getElementById('draft-blocked-banner')?.remove();
   if (!draft) {
     try { draft = JSON.parse(localStorage.getItem(getDraftKey()) || 'null'); } catch(e) {}
   }
@@ -1676,8 +1732,20 @@ async function loadDraft() {
           || sb.markedExhausted
           || sb._isAutoLot;
         if (hasLocalChanges) {
+          // 殘液（mL）只有備盤頁改得到，用草稿的值
           batch.remaining = sb.remaining ?? batch.remaining;
-          batch.unopened  = sb.unopened  ?? batch.unopened;
+          // 未開封瓶數：庫存頁的校正／入庫會改變它，所以不能直接用草稿裡存的舊數字。
+          // 草稿的未開封 = 當時庫存 − 在備盤頁手動開瓶的瓶數，因此還原時改成「最新庫存 − 手動開瓶數」，
+          // 庫存頁之後做的校正才進得來（2026-12-03 Glue 055161 補 2 瓶被草稿卡成 0 的案例）。
+          // 本次手動輸入的新批號（_isAutoLot）沒有「最新庫存」可比，維持用草稿值。
+          if (sb._isAutoLot) {
+            batch.unopened = sb.unopened ?? batch.unopened;
+          } else if ((batch._liveUnopened ?? batch.unopened) != null) {
+            // _liveUnopened 是載入庫存時算出的原始值（initBatchesFromFirebase 存的），loadDraft 重複執行（換人、強制接手）也不會重複扣
+            batch.unopened = Math.max(0, (batch._liveUnopened ?? batch.unopened) - (sb._manuallyOpened || 0));
+          } else {
+            batch.unopened = sb.unopened ?? batch.unopened;
+          }
         }
         batch._manuallyOpened = sb._manuallyOpened ?? batch._manuallyOpened;
         batch.openDate        = sb.openDate        ?? null;
@@ -3305,6 +3373,11 @@ function initBeipanLock(todayStr) {
 
   // 訂閱今日鎖定狀態（即時更新）
   _lockUnsubscribe = window._fb?.subscribeBeipanLock?.(todayStr, (data) => {
+    // 我原本持有鎖，現在鎖變成別人的 → 被強制接手了，立刻停止存檔並變唯讀
+    // （鎖被釋放 data=null 不算被接手；_lockCurrentStaff 為空代表我還沒拿到鎖，也不處理）
+    if (_lockCurrentStaff && data && data.lockedBy && data.lockedBy !== _lockCurrentStaff) {
+      blockDraftSaving(`編輯權已被 ${data.lockedBy} 接手`);
+    }
     updateLockBanner(data);
   });
 
@@ -3356,8 +3429,9 @@ async function forceBeipanTakeover() {
     showToast('請先在上方選擇備盤人員，再強制接手', 'warn');
     return;
   }
-  await window._fb?.acquireBeipanLock?.(_lockTodayStr, staffName, true);
+  // 先設定自己的身分再寫鎖，避免鎖訂閱的即時回呼把「自己剛寫的鎖」誤判成被別人接手
   _lockCurrentStaff = staffName;
+  await window._fb?.acquireBeipanLock?.(_lockTodayStr, staffName, true);
   // 同上：先確保接手的是最新雲端草稿，才解除表單鎖定
   await loadDraft();
   setBeipanFormDisabled(false);
@@ -3507,8 +3581,23 @@ async function refreshGupanData() {
 
 // 切換回本頁時自動重新讀取最新估盤（gupan 頁送出後不需手動重整）
 document.addEventListener('visibilitychange', function() {
-  if (document.visibilityState === 'visible') refreshGupanData();
+  if (document.visibilityState === 'visible') { refreshGupanData(); checkStockStale(); }
 });
+
+// ── 庫存變動提醒：頁面載入後，有人在庫存頁校正／入庫，就在畫面上方提醒重新整理 ──
+// 原本只有按「送出」時才會發現（isStockChangedSinceLoad），這裡讓切回頁面和閒置期間也能發現。
+// 草稿還原已改成未開封吃最新庫存，所以按「重新整理」數字一定會更新，已填內容也會保留。
+let _stockWatchLast = 0;
+async function checkStockStale() {
+  if (window._beipanLocked || document.getElementById('stock-stale-banner')) return;
+  const now = Date.now();
+  if (now - _stockWatchLast < 60000) return;   // 60 秒內不重複查，避免頻繁讀資料庫
+  _stockWatchLast = now;
+  if (await isStockChangedSinceLoad()) {
+    showPageNotice('stock-stale-banner', '🔔 庫存剛剛有更新（入庫或手動校正），畫面上的批號數量可能不是最新的。請重新整理，已填的內容會保留。', 'bg-amber-600', true);
+  }
+}
+setInterval(() => { if (document.visibilityState === 'visible') checkStockStale(); }, 5 * 60 * 1000);
 
 function openNav() {
   document.getElementById('nav-drawer').classList.add('open');
