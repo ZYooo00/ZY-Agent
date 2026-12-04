@@ -7,7 +7,7 @@
 // ── 設定 ────────────────────────────────────────────────────────────
 var CONFIG = {
   project:          'stork-hsinchu-embryo-lab',
-  recipients:       ['gordon08250209@gmail.com'],  // 暫放，待新竹提供正式收件人,
+  recipients:       ['gordon08250209@gmail.com'],  // 備用（後臺名單讀取失敗時的最後保底）；實際收件人改由 getAlertRecipients() 動態產生
   kucunUrl:         'https://stork-embryo-lab.web.app/kucun.html',
   pendingMilestones: [15, 30],  // 提醒里程碑（天）
   pendingGraceDays:  4,          // 每個里程碑的緩衝視窗（天）
@@ -814,8 +814,8 @@ function sendDailyAlert() {
 
     // 5. 組裝並發送
     var email = buildEmail(criticalToSend, expiryAlerts, delayAlerts, qcToSend, disposalAlerts, todayStr);
-    GmailApp.sendEmail(CONFIG.recipients.join(','), email.subject, '', { htmlBody: email.htmlBody, name: 'Stork 新竹培養液系統' });
-    Logger.log('[' + todayStr + '] 發信完成：' + total + ' 項警示（缺貨:' + criticalToSend.length + ' 效期:' + expiryAlerts.length + ' 待報廢:' + disposalAlerts.length + ' 待收:' + delayAlerts.length + ' QC:' + qcToSend.length + '），收件人：' + CONFIG.recipients.join(', '));
+    GmailApp.sendEmail(getAlertRecipients().join(','), email.subject, '', { htmlBody: email.htmlBody, name: 'Stork 新竹培養液系統' });
+    Logger.log('[' + todayStr + '] 發信完成：' + total + ' 項警示（缺貨:' + criticalToSend.length + ' 效期:' + expiryAlerts.length + ' 待報廢:' + disposalAlerts.length + ' 待收:' + delayAlerts.length + ' QC:' + qcToSend.length + '），收件人：' + getAlertRecipients().join(', '));
 
   } catch (e) {
     Logger.log('[' + todayStr + '] sendDailyAlert 錯誤：' + e.message + '\n' + e.stack);
@@ -848,7 +848,7 @@ function forceAlert() {
     var total = critical.length + expiryAlerts.length + disposalAlerts.length + delayAlerts.length + qcAlerts.length;
     if (total === 0) { Logger.log('目前無任何警示'); return; }
     var email = buildEmail(critical, expiryAlerts, delayAlerts, qcAlerts, disposalAlerts, todayStr);
-    GmailApp.sendEmail(CONFIG.recipients.join(','), email.subject, '', { htmlBody: email.htmlBody, name: 'Stork 新竹培養液系統' });
+    GmailApp.sendEmail(getAlertRecipients().join(','), email.subject, '', { htmlBody: email.htmlBody, name: 'Stork 新竹培養液系統' });
     Logger.log('forceAlert 發送完成：' + total + ' 項');
   } catch (e) {
     Logger.log('forceAlert 錯誤：' + e.message);
@@ -867,8 +867,50 @@ function getStaffEmails() {
     .map(function(s) { return s.gmail; });
 }
 
+// 所有提醒信（每日庫存通報、月報表、備盤未送出）的收件人：
+// 後臺（admin.html 人員名單管理）所有「啟用且有填 gmail」的人員 + 固定加上 ZY 的信箱，去除重複。
+// 每次寄信當下才讀名單，所以後臺新增／停用人員會自動生效，不用改程式。
+// 讀名單失敗時至少還會寄給 ZY，不會整封信發不出去。
+var ALWAYS_RECIPIENT = 'gordon08250209@gmail.com';
+function getAlertRecipients() {
+  var list = [];
+  try { list = getStaffEmails(); }
+  catch (e) { Logger.log('[收件人] 讀取後臺人員名單失敗，僅寄給固定收件人：' + e.message); }
+  list.push(ALWAYS_RECIPIENT);
+  var seen = {}, out = [];
+  list.forEach(function(addr) {
+    var a = String(addr || '').trim();
+    var k = a.toLowerCase();
+    if (a && !seen[k]) { seen[k] = true; out.push(a); }
+  });
+  return out;
+}
+
+// 自動修復觸發器：程式用 clasp push 更新後，排程不會跟著換，必須有人手動執行 createBeipanCheckTrigger()。
+// 台北版 2026-12-03 發生過「新程式已上線，但舊的每天 21:00 觸發器沒被換掉，16:45、18:45 根本沒跑」。
+// 這裡每次被觸發時先數一下 checkBeipanSubmitted 的觸發器是不是 3 個（16、18、20 點各一個），
+// 不是就自己重建。Apps Script 讀不到單一觸發器的小時，只能用「數量」判斷。
+// 失敗不能影響後面的檢查與發信，所以獨立 try/catch。
+function ensureBeipanTriggers() {
+  try {
+    var n = ScriptApp.getProjectTriggers().filter(function(t) {
+      return t.getHandlerFunction() === 'checkBeipanSubmitted';
+    }).length;
+    if (n !== 3) {
+      Logger.log('[自動修復] 偵測到 checkBeipanSubmitted 觸發器有 ' + n + ' 個（應為 3 個），重新建立 16:45、18:45、20:45');
+      createBeipanCheckTrigger();
+      PropertiesService.getScriptProperties().setProperty('beipanTriggerHealedAt', new Date().toISOString());
+    }
+  } catch (e) {
+    Logger.log('[自動修復] 檢查觸發器失敗：' + e.message);
+  }
+}
+
 // force=true 時忽略「今日已通過」旗標（手動測試用）
 function checkBeipanSubmitted(force) {
+  // 手動測試（force=true）不動觸發器；正式觸發時先確認排程正確
+  if (force !== true) ensureBeipanTriggers();
+
   var tz       = 'Asia/Taipei';
   var now      = new Date();
   var todayStr = Utilities.formatDate(now, tz, 'yyyy-MM-dd');
@@ -894,7 +936,7 @@ function checkBeipanSubmitted(force) {
       return;
     }
 
-    var recipients = getStaffEmails();
+    var recipients = getAlertRecipients();
     if (recipients.length === 0) {
       Logger.log('[' + todayStr + '] 今日備盤尚未有效送出，但後臺人員名單目前沒有任何已填 gmail 的人員，無法發信。請到 admin.html 人員名單管理分頁補上 email。');
       return;
@@ -1085,8 +1127,8 @@ function sendMonthlyUsageReport() {
     });
 
     var email = buildMonthlyReportEmail(boundaries, monthChangelogs, todayStr);
-    GmailApp.sendEmail(CONFIG.recipients.join(','), email.subject, '', { htmlBody: email.htmlBody, name: 'Stork 新竹培養液系統' });
-    Logger.log('[' + todayStr + '] 月報表發送完成，統計區間：' + boundaries[0].label + ' ～ ' + boundaries[2].label + '，收件人：' + CONFIG.recipients.join(', '));
+    GmailApp.sendEmail(getAlertRecipients().join(','), email.subject, '', { htmlBody: email.htmlBody, name: 'Stork 新竹培養液系統' });
+    Logger.log('[' + todayStr + '] 月報表發送完成，統計區間：' + boundaries[0].label + ' ～ ' + boundaries[2].label + '，收件人：' + getAlertRecipients().join(', '));
   } catch (e) {
     Logger.log('[' + todayStr + '] sendMonthlyUsageReport 錯誤：' + e.message + '\n' + e.stack);
   }
