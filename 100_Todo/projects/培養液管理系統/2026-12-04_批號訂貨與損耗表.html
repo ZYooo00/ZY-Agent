@@ -1,0 +1,213 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>批號訂貨與損耗表 — GxTL／H5GT／Glue</title>
+<style>
+  :root { --ink:#1e293b; --sub:#64748b; --line:#e2e8f0; --bg:#f8fafc; --blue:#3F83D1; --blue-l:#E8F1FC; --red:#dc2626; --amber:#d97706; --green:#16a34a; }
+  * { box-sizing: border-box; }
+  body { margin:0; font-family:'Noto Sans TC','Microsoft JhengHei',system-ui,sans-serif; color:var(--ink); background:var(--bg); line-height:1.5; }
+  header { padding:24px 32px 8px; }
+  h1 { margin:0 0 4px; font-size:22px; }
+  .sub { color:var(--sub); font-size:13px; }
+  .wrap { padding:8px 32px 48px; max-width:1400px; }
+  .tabs { display:flex; gap:8px; margin:16px 0 8px; flex-wrap:wrap; align-items:center; }
+  .tab { border:1px solid var(--line); background:#fff; padding:8px 18px; border-radius:999px; cursor:pointer; font-size:14px; font-weight:600; color:var(--sub); }
+  .tab.on { background:var(--blue); border-color:var(--blue); color:#fff; }
+  .spacer { flex:1; }
+  .tog { font-size:13px; color:var(--sub); display:flex; align-items:center; gap:6px; cursor:pointer; }
+  .cards { display:grid; grid-template-columns:repeat(auto-fit,minmax(150px,1fr)); gap:12px; margin:12px 0 20px; }
+  .card { background:#fff; border:1px solid var(--line); border-radius:12px; padding:12px 16px; }
+  .card .k { font-size:12px; color:var(--sub); }
+  .card .v { font-size:24px; font-weight:700; margin-top:2px; }
+  .card .v small { font-size:13px; font-weight:500; color:var(--sub); }
+  h2 { font-size:16px; margin:28px 0 4px; }
+  .note { font-size:12.5px; color:var(--sub); margin:0 0 10px; }
+  .scroll { overflow-x:auto; background:#fff; border:1px solid var(--line); border-radius:12px; }
+  table { border-collapse:collapse; width:100%; font-size:13.5px; }
+  th { background:var(--blue-l); color:#2B68AE; text-align:center; padding:9px 10px; font-weight:700; white-space:nowrap; border-bottom:1px solid var(--line); position:sticky; top:0; }
+  td { padding:9px 10px; border-bottom:1px solid #f1f5f9; text-align:center; white-space:nowrap; }
+  td.l, th.l { text-align:left; }
+  tr:last-child td { border-bottom:none; }
+  tr.prog td { background:#fafcff; }
+  .lot { font-weight:700; }
+  .badge { display:inline-block; padding:1px 8px; border-radius:999px; font-size:11.5px; font-weight:600; }
+  .b-prog { background:#E8F1FC; color:#2B68AE; }
+  .b-g { background:#dcfce7; color:#166534; } .b-a { background:#fef3c7; color:#92400e; } .b-r { background:#fee2e2; color:#b91c1c; }
+  .muted { color:#94a3b8; }
+  .neg { color:var(--red); font-weight:700; }
+  .big { font-weight:700; }
+  .warn { color:var(--amber); font-weight:600; }
+  .tl { background:#fff; border:1px solid var(--line); border-radius:12px; padding:14px 18px; }
+  .tlrow { display:grid; grid-template-columns:150px 1fr; align-items:center; gap:10px; margin:7px 0; }
+  .tlname { font-size:12.5px; font-weight:700; }
+  .track { position:relative; height:22px; background:#f1f5f9; border-radius:6px; }
+  .seg { position:absolute; top:0; height:22px; border-radius:4px; }
+  .seg.wait { background:#cbd5e1; } .seg.use { background:var(--blue); } .seg.left { background:#bfdbfe; opacity:.7; }
+  .tick { position:absolute; top:-3px; width:2px; height:28px; background:var(--red); }
+  .dot { position:absolute; top:5px; width:12px; height:12px; border-radius:50%; background:var(--red); border:2px solid #fff; transform:translateX(-6px); }
+  .today { position:absolute; top:-4px; height:30px; border-left:2px dashed #475569; }
+  .axis { display:grid; grid-template-columns:150px 1fr; gap:10px; }
+  .axis .ticks { position:relative; height:18px; font-size:11px; color:var(--sub); }
+  .axis .ticks span { position:absolute; transform:translateX(-50%); }
+  .legend { display:flex; gap:16px; flex-wrap:wrap; font-size:12px; color:var(--sub); margin-top:10px; }
+  .legend i { display:inline-block; width:14px; height:10px; border-radius:3px; margin-right:5px; vertical-align:middle; }
+  .insight { background:#fff; border:1px solid var(--line); border-left:4px solid var(--blue); border-radius:8px; padding:12px 16px; font-size:13.5px; margin-top:20px; }
+  .insight ul { margin:6px 0 0 18px; padding:0; }
+  .insight li { margin:3px 0; }
+  @media print { .tabs { display:none; } }
+</style>
+</head>
+<body>
+<header>
+  <h1>批號訂貨與損耗表</h1>
+  <div class="sub" id="meta"></div>
+</header>
+<div class="wrap">
+  <div class="tabs" id="tabs"></div>
+  <div class="cards" id="cards"></div>
+
+  <h2>① 當初訂了幾瓶、最後丟了幾瓶</h2>
+  <p class="note">「損耗」＝ 整瓶沒開就過期 ＋ 開封後剩下的殘液折合成瓶。標示「進行中」的批號還沒用完，損耗數字之後可能還會增加。</p>
+  <div class="scroll"><table id="t1"></table></div>
+
+  <h2>② 使用方式與使用效率</h2>
+  <p class="note">「到貨後等幾天才開始用」越長，代表新批號在排隊，能用的效期就越少。「開封瓶利用率」＝ 實際用掉的量 ÷ 開的瓶數 × 瓶容量，越低代表開封後沒用完就過期。</p>
+  <div class="scroll"><table id="t2"></table></div>
+
+  <h2>③ 每個批號的時間軸</h2>
+  <p class="note">灰色＝到貨後等待、藍色＝使用期間、淺藍＝使用結束到效期之間、紅線＝效期、紅點＝整瓶過期丟棄日、虛線＝今天。</p>
+  <div class="tl" id="timeline"></div>
+
+  <div class="insight" id="insight"></div>
+</div>
+<script>
+const DATA = {"today":"2026-12-04","names":{"gxtl":"GxTL","h5gt":"H5GT","glue":"EmbryoGlue"},"vol":{"gxtl":30,"h5gt":30,"glue":10},"openLife":{"gxtl":7,"h5gt":7,"glue":14},"lots":{"gxtl":[{"lot":"513989","deliveries":[{"at":"2026-05-27","qty":4}],"received":4,"expiry":"2026-06-03","notes":[],"firstRecv":"2026-05-27","lastRecv":"2026-05-27","orderedQty":null,"orderedAt":null,"leadDays":null,"opened":1,"usedML":24.8,"firstUse":"2026-05-28","lastUse":"2026-06-02","useDays":5,"residualML":0,"unopenedDiscard":4,"discardDate":"2026-06-26","lent":2,"adj":0,"stockNow":0,"vol":30,"wasteEq":4,"inProgress":false,"wastePct":100,"util":83,"waitDays":1,"shelfAtRecv":7,"shelfAtFirstUse":6,"recon":-3},{"lot":"514170","deliveries":[{"at":"2026-05-27","qty":5}],"received":5,"expiry":"2026-08-05","notes":[],"firstRecv":"2026-05-27","lastRecv":"2026-05-27","orderedQty":null,"orderedAt":null,"leadDays":null,"opened":3,"usedML":53,"firstUse":"2026-06-03","lastUse":"2026-06-23","useDays":17,"residualML":37,"unopenedDiscard":0,"discardDate":null,"lent":2,"adj":0,"stockNow":0,"vol":30,"wasteEq":1.23,"inProgress":false,"wastePct":25,"util":59,"waitDays":7,"shelfAtRecv":70,"shelfAtFirstUse":63,"recon":0},{"lot":"514311","deliveries":[{"at":"2026-06-09","qty":5}],"received":5,"expiry":"2026-09-23","notes":[],"firstRecv":"2026-06-09","lastRecv":"2026-06-09","orderedQty":null,"orderedAt":null,"leadDays":null,"opened":5,"usedML":88.2,"firstUse":"2026-06-24","lastUse":"2026-07-28","useDays":32,"residualML":58.4,"unopenedDiscard":0,"discardDate":null,"lent":0,"adj":0,"stockNow":0,"vol":30,"wasteEq":1.95,"inProgress":false,"wastePct":39,"util":59,"waitDays":15,"shelfAtRecv":106,"shelfAtFirstUse":91,"recon":0},{"lot":"514444","deliveries":[{"at":"2026-07-22","qty":5},{"at":"2026-08-20","qty":5},{"at":"2026-09-02","qty":1},{"at":"2026-09-02","qty":5}],"received":16,"expiry":"2026-11-04","notes":[],"firstRecv":"2026-07-22","lastRecv":"2026-09-02","orderedQty":16,"orderedAt":"2026-06-27","leadDays":25,"opened":15,"usedML":267.2,"firstUse":"2026-07-29","lastUse":"2026-11-03","useDays":96,"residualML":142.4,"unopenedDiscard":2,"discardDate":"2026-11-11","lent":0,"adj":0,"stockNow":0,"vol":30,"wasteEq":6.75,"inProgress":false,"wastePct":42,"util":59,"waitDays":7,"shelfAtRecv":105,"shelfAtFirstUse":98,"recon":-1},{"lot":"514521","deliveries":[{"at":"2026-09-30","qty":7}],"received":7,"expiry":"2026-11-23","notes":[],"firstRecv":"2026-09-30","lastRecv":"2026-09-30","orderedQty":7,"orderedAt":"2026-09-17","leadDays":13,"opened":3,"usedML":46.2,"firstUse":"2026-11-04","lastUse":"2026-11-22","useDays":19,"residualML":26,"unopenedDiscard":4,"discardDate":"2026-11-25","lent":0,"adj":0,"stockNow":0,"vol":30,"wasteEq":4.87,"inProgress":false,"wastePct":70,"util":51,"waitDays":35,"shelfAtRecv":54,"shelfAtFirstUse":19,"recon":0},{"lot":"514635","deliveries":[{"at":"2026-11-02","qty":7}],"received":7,"expiry":"2026-12-29","notes":[],"firstRecv":"2026-11-02","lastRecv":"2026-11-02","orderedQty":7,"orderedAt":"2026-10-16","leadDays":17,"opened":2,"usedML":29.2,"firstUse":"2026-11-23","lastUse":"2026-12-03","useDays":11,"residualML":11.6,"unopenedDiscard":0,"discardDate":null,"lent":0,"adj":0,"stockNow":5,"vol":30,"wasteEq":0.39,"inProgress":true,"wastePct":6,"util":49,"waitDays":21,"shelfAtRecv":57,"shelfAtFirstUse":36,"recon":0},{"lot":"514843","deliveries":[{"at":"2026-11-27","qty":5}],"received":5,"expiry":"2027-03-23","notes":[],"firstRecv":"2026-11-27","lastRecv":"2026-11-27","orderedQty":5,"orderedAt":"2026-11-16","leadDays":11,"opened":0,"usedML":0,"firstUse":null,"lastUse":null,"useDays":0,"residualML":0,"unopenedDiscard":0,"discardDate":null,"lent":0,"adj":0,"stockNow":5,"vol":30,"wasteEq":0,"inProgress":true,"wastePct":0,"util":null,"waitDays":null,"shelfAtRecv":116,"shelfAtFirstUse":null,"recon":0}],"h5gt":[{"lot":"260403-042882","deliveries":[{"at":"2026-04-28","qty":1},{"at":"2026-05-27","qty":5}],"received":6,"expiry":"2026-06-12","notes":[],"firstRecv":"2026-04-28","lastRecv":"2026-05-27","orderedQty":null,"orderedAt":null,"leadDays":null,"opened":3,"usedML":64.6,"firstUse":"2026-05-28","lastUse":"2026-06-11","useDays":11,"residualML":8.4,"unopenedDiscard":2,"discardDate":"2026-06-26","lent":0,"adj":0,"stockNow":0,"vol":30,"wasteEq":2.28,"inProgress":false,"wastePct":38,"util":72,"waitDays":30,"shelfAtRecv":45,"shelfAtFirstUse":15,"recon":1},{"lot":"260501-043568","deliveries":[{"at":"2026-05-27","qty":8}],"received":8,"expiry":"2026-07-10","notes":[],"firstRecv":"2026-05-27","lastRecv":"2026-05-27","orderedQty":null,"orderedAt":null,"leadDays":null,"opened":5,"usedML":140.2,"firstUse":"2026-06-12","lastUse":"2026-07-09","useDays":26,"residualML":1.4,"unopenedDiscard":3,"discardDate":"2026-07-13","lent":0,"adj":0,"stockNow":0,"vol":30,"wasteEq":3.05,"inProgress":false,"wastePct":38,"util":93,"waitDays":16,"shelfAtRecv":44,"shelfAtFirstUse":28,"recon":0},{"lot":"260529-044410","deliveries":[{"at":"2026-06-23","qty":8}],"received":8,"expiry":"2026-08-07","notes":[],"firstRecv":"2026-06-23","lastRecv":"2026-06-23","orderedQty":null,"orderedAt":null,"leadDays":null,"opened":6,"usedML":133.7,"firstUse":"2026-07-10","lastUse":"2026-08-06","useDays":26,"residualML":10.6,"unopenedDiscard":2,"discardDate":"2026-08-13","lent":0,"adj":0,"stockNow":0,"vol":30,"wasteEq":2.35,"inProgress":false,"wastePct":29,"util":74,"waitDays":17,"shelfAtRecv":45,"shelfAtFirstUse":28,"recon":0},{"lot":"260626-045391","deliveries":[{"at":"2026-07-22","qty":8}],"received":8,"expiry":"2026-09-04","notes":[],"firstRecv":"2026-07-22","lastRecv":"2026-07-22","orderedQty":8,"orderedAt":"2026-06-27","leadDays":25,"opened":6,"usedML":143.8,"firstUse":"2026-08-07","lastUse":"2026-09-03","useDays":27,"residualML":0,"unopenedDiscard":3,"discardDate":"2026-09-14","lent":0,"adj":0,"stockNow":0,"vol":30,"wasteEq":3,"inProgress":false,"wastePct":38,"util":80,"waitDays":16,"shelfAtRecv":44,"shelfAtFirstUse":28,"recon":-1},{"lot":"260724-046016","deliveries":[{"at":"2026-08-18","qty":8}],"received":8,"expiry":"2026-10-02","notes":[],"firstRecv":"2026-08-18","lastRecv":"2026-08-18","orderedQty":8,"orderedAt":"2026-07-24","leadDays":25,"opened":5,"usedML":147.6,"firstUse":"2026-09-04","lastUse":"2026-10-01","useDays":28,"residualML":0,"unopenedDiscard":3,"discardDate":"2026-10-12","lent":0,"adj":0,"stockNow":0,"vol":30,"wasteEq":3,"inProgress":false,"wastePct":38,"util":98,"waitDays":17,"shelfAtRecv":45,"shelfAtFirstUse":28,"recon":0},{"lot":"260821-047018","deliveries":[{"at":"2026-09-17","qty":7}],"received":7,"expiry":"2026-10-30","notes":[],"firstRecv":"2026-09-17","lastRecv":"2026-09-17","orderedQty":7,"orderedAt":"2026-08-24","leadDays":24,"opened":5,"usedML":139.4,"firstUse":"2026-10-02","lastUse":"2026-10-29","useDays":28,"residualML":7.9,"unopenedDiscard":2,"discardDate":"2026-11-11","lent":0,"adj":0,"stockNow":0,"vol":30,"wasteEq":2.26,"inProgress":false,"wastePct":32,"util":93,"waitDays":15,"shelfAtRecv":43,"shelfAtFirstUse":28,"recon":0},{"lot":"260918-047577","deliveries":[{"at":"2026-10-13","qty":7}],"received":7,"expiry":"2026-11-27","notes":[],"firstRecv":"2026-10-13","lastRecv":"2026-10-13","orderedQty":7,"orderedAt":"2026-09-17","leadDays":26,"opened":5,"usedML":137.4,"firstUse":"2026-10-30","lastUse":"2026-11-26","useDays":28,"residualML":0,"unopenedDiscard":2,"discardDate":"2026-12-03","lent":0,"adj":0,"stockNow":0,"vol":30,"wasteEq":2,"inProgress":false,"wastePct":29,"util":92,"waitDays":17,"shelfAtRecv":45,"shelfAtFirstUse":28,"recon":0},{"lot":"261016-048292","deliveries":[{"at":"2026-11-09","qty":7}],"received":7,"expiry":"2026-12-25","notes":[],"firstRecv":"2026-11-09","lastRecv":"2026-11-09","orderedQty":7,"orderedAt":"2026-10-16","leadDays":24,"opened":2,"usedML":37.2,"firstUse":"2026-11-27","lastUse":"2026-12-03","useDays":7,"residualML":0,"unopenedDiscard":0,"discardDate":null,"lent":0,"adj":0,"stockNow":5,"vol":30,"wasteEq":0,"inProgress":true,"wastePct":0,"util":62,"waitDays":18,"shelfAtRecv":46,"shelfAtFirstUse":28,"recon":0}],"glue":[{"lot":"053795","deliveries":[{"at":"2026-04-16","qty":10}],"received":10,"expiry":"2026-07-01","notes":[],"firstRecv":"2026-04-16","lastRecv":"2026-04-16","orderedQty":null,"orderedAt":null,"leadDays":null,"opened":9,"usedML":50.1,"firstUse":"2026-05-28","lastUse":"2026-06-30","useDays":23,"residualML":13.7,"unopenedDiscard":6,"discardDate":"2026-07-02","lent":0,"adj":1,"stockNow":0,"vol":10,"wasteEq":7.37,"inProgress":false,"wastePct":74,"util":56,"waitDays":42,"shelfAtRecv":76,"shelfAtFirstUse":34,"recon":-4},{"lot":"054198","deliveries":[{"at":"2026-06-09","qty":8}],"received":8,"expiry":"2026-08-13","notes":[],"firstRecv":"2026-06-09","lastRecv":"2026-06-09","orderedQty":null,"orderedAt":null,"leadDays":null,"opened":7,"usedML":72,"firstUse":"2026-07-02","lastUse":"2026-08-12","useDays":29,"residualML":0.2,"unopenedDiscard":0,"discardDate":null,"lent":0,"adj":0,"stockNow":0,"vol":10,"wasteEq":0.02,"inProgress":false,"wastePct":0,"util":103,"waitDays":23,"shelfAtRecv":65,"shelfAtFirstUse":42,"recon":1},{"lot":"054304","deliveries":[{"at":"2026-07-27","qty":4}],"received":4,"expiry":"2026-08-26","notes":[],"firstRecv":"2026-07-27","lastRecv":"2026-07-27","orderedQty":4,"orderedAt":"2026-07-27","leadDays":0,"opened":4,"usedML":20.7,"firstUse":"2026-08-13","lastUse":"2026-08-25","useDays":9,"residualML":0.1,"unopenedDiscard":1,"discardDate":"2026-08-30","lent":1,"adj":0,"stockNow":0,"vol":10,"wasteEq":1.01,"inProgress":false,"wastePct":25,"util":52,"waitDays":17,"shelfAtRecv":30,"shelfAtFirstUse":13,"recon":-2},{"lot":"054768","deliveries":[{"at":"2026-08-20","qty":16}],"received":16,"expiry":"2026-10-22","notes":["多收原因：他欠我們"],"firstRecv":"2026-08-20","lastRecv":"2026-08-20","orderedQty":15,"orderedAt":"2026-07-24","leadDays":27,"opened":9,"usedML":74.2,"firstUse":"2026-08-26","lastUse":"2026-10-21","useDays":31,"residualML":2,"unopenedDiscard":6,"discardDate":"2026-10-27","lent":1,"adj":0,"stockNow":0,"vol":10,"wasteEq":6.2,"inProgress":false,"wastePct":39,"util":82,"waitDays":6,"shelfAtRecv":63,"shelfAtFirstUse":57,"recon":0},{"lot":"054958","deliveries":[{"at":"2026-09-02","qty":2}],"received":2,"expiry":"2026-11-18","notes":[],"firstRecv":"2026-09-02","lastRecv":"2026-09-02","orderedQty":2,"orderedAt":"2026-08-24","leadDays":9,"opened":2,"usedML":18.5,"firstUse":"2026-09-27","lastUse":"2026-10-13","useDays":12,"residualML":1.5,"unopenedDiscard":0,"discardDate":null,"lent":0,"adj":0,"stockNow":0,"vol":10,"wasteEq":0.15,"inProgress":false,"wastePct":8,"util":93,"waitDays":25,"shelfAtRecv":77,"shelfAtFirstUse":52,"recon":0},{"lot":"055161","deliveries":[{"at":"2026-09-30","qty":10}],"received":10,"expiry":"2026-12-09","notes":[],"firstRecv":"2026-09-30","lastRecv":"2026-09-30","orderedQty":10,"orderedAt":"2026-09-17","leadDays":13,"opened":9,"usedML":78.3,"firstUse":"2026-10-19","lastUse":"2026-12-03","useDays":33,"residualML":0,"unopenedDiscard":0,"discardDate":null,"lent":2,"adj":2,"stockNow":1,"vol":10,"wasteEq":0,"inProgress":true,"wastePct":0,"util":87,"waitDays":19,"shelfAtRecv":70,"shelfAtFirstUse":51,"recon":0},{"lot":"055260","deliveries":[{"at":"2026-11-02","qty":9}],"received":9,"expiry":"2026-12-23","notes":["多收原因：廠商歸還之前借的1瓶"],"firstRecv":"2026-11-02","lastRecv":"2026-11-02","orderedQty":8,"orderedAt":"2026-10-16","leadDays":17,"opened":1,"usedML":4.5,"firstUse":"2026-12-01","lastUse":"2026-12-02","useDays":2,"residualML":1.1,"unopenedDiscard":0,"discardDate":null,"lent":0,"adj":0,"stockNow":8,"vol":10,"wasteEq":0.11,"inProgress":true,"wastePct":1,"util":45,"waitDays":29,"shelfAtRecv":51,"shelfAtFirstUse":22,"recon":0},{"lot":"055714","deliveries":[{"at":"2026-11-27","qty":8}],"received":8,"expiry":"2027-03-11","notes":[],"firstRecv":"2026-11-27","lastRecv":"2026-11-27","orderedQty":8,"orderedAt":"2026-11-16","leadDays":11,"opened":0,"usedML":0,"firstUse":null,"lastUse":null,"useDays":0,"residualML":0,"unopenedDiscard":0,"discardDate":null,"lent":0,"adj":0,"stockNow":8,"vol":10,"wasteEq":0,"inProgress":true,"wastePct":0,"util":null,"waitDays":null,"shelfAtRecv":104,"shelfAtFirstUse":null,"recon":0}]}};
+const fmtD = s => s ? s.slice(5).replace('-', '/') : '—';
+const num = (n, dp = 0) => (n === null || n === undefined) ? '—' : Number(n).toFixed(dp).replace(/\.0+$/, '');
+let cur = 'gxtl', showAll = false;
+
+function pct(p, prog) {
+  if (prog) return '<span class="muted">進行中</span>';
+  const c = p >= 35 ? 'b-r' : p >= 15 ? 'b-a' : 'b-g';
+  return `<span class="badge ${c}">${p}%</span>`;
+}
+function shown() {
+  const all = DATA.lots[cur];
+  const lots = showAll ? all : all.slice(-5);
+  return lots;
+}
+function render() {
+  document.getElementById('meta').textContent =
+    `資料來源：台北正式站 Firestore（進貨紀錄＋庫存異動紀錄＋12/3 備盤快照）｜產生日期 ${DATA.today}｜瓶容量 ${DATA.vol[cur]} mL｜開封後效期 ${DATA.openLife[cur]} 天`;
+  document.getElementById('tabs').innerHTML =
+    Object.keys(DATA.names).map(k => `<button class="tab ${k === cur ? 'on' : ''}" onclick="cur='${k}';render()">${DATA.names[k]}</button>`).join('') +
+    `<span class="spacer"></span><label class="tog"><input type="checkbox" ${showAll ? 'checked' : ''} onchange="showAll=this.checked;render()"> 顯示全部批號（預設只看最近 5 批）</label>`;
+  const lots = shown();
+  const done = lots.filter(l => !l.inProgress);
+  const sum = (arr, k) => arr.reduce((s, l) => s + (l[k] || 0), 0);
+  const ordered = lots.filter(l => l.orderedQty !== null);
+  const wasteEqDone = sum(done, 'wasteEq'), recvDone = sum(done, 'received');
+  document.getElementById('cards').innerHTML = [
+    ['當初訂購合計', num(sum(ordered, 'orderedQty')) + ' <small>瓶</small>'],
+    ['實收合計', num(sum(lots, 'received')) + ' <small>瓶</small>'],
+    ['已開封', num(sum(lots, 'opened')) + ' <small>瓶</small>'],
+    ['整瓶沒開就過期', num(sum(lots, 'unopenedDiscard')) + ' <small>瓶</small>'],
+    ['殘液折合', num(sum(lots, 'residualML') / DATA.vol[cur], 1) + ' <small>瓶（' + num(sum(lots, 'residualML')) + ' mL）</small>'],
+    ['已結束批號損耗率', (recvDone ? Math.round(100 * wasteEqDone / recvDone) : 0) + '<small>%</small>'],
+  ].map(([k, v]) => `<div class="card"><div class="k">${k}</div><div class="v">${v}</div></div>`).join('');
+
+  document.getElementById('t1').innerHTML =
+    `<tr><th class="l">批號</th><th>下單日</th><th>當初訂購</th><th>到貨（日期×瓶數）</th><th>下單到到貨</th><th>實收</th><th>開封</th><th>整瓶過期丟</th><th>殘液丟</th><th>損耗合計（瓶）</th><th>損耗率</th><th>借出／退回</th><th>現存未開封</th><th title="實收＋校正 − 開封 − 整瓶丟 − 借出 − 現存。不是 0 代表帳上有對不上的地方">帳務差</th></tr>` +
+    lots.map(l => {
+      const dv = l.deliveries.map(x => `${fmtD(x.at)}×${x.qty}`).join('、');
+      const diffQ = l.orderedQty !== null && l.orderedQty !== l.received;
+      const recon = l.recon === 0 ? '<span class="muted">0</span>' : `<span class="neg">${l.recon > 0 ? '+' : ''}${num(l.recon, 1)}</span>`;
+      return `<tr class="${l.inProgress ? 'prog' : ''}">
+        <td class="l"><span class="lot">${l.lot}</span> ${l.inProgress ? '<span class="badge b-prog">進行中</span>' : ''}</td>
+        <td>${l.orderedAt ? fmtD(l.orderedAt) : '<span class="muted">—</span>'}</td>
+        <td class="big">${l.orderedQty !== null ? l.orderedQty : '<span class="muted" title="較早期的進貨沒有訂購紀錄">—</span>'}</td>
+        <td>${dv}</td>
+        <td>${l.leadDays !== null ? l.leadDays + ' 天' : '<span class="muted">—</span>'}</td>
+        <td class="big ${diffQ ? 'warn' : ''}" ${diffQ && l.notes.length ? `title="${l.notes.join('；')}"` : ''}>${l.received}</td>
+        <td>${l.opened}</td>
+        <td class="${l.unopenedDiscard ? 'neg' : 'muted'}">${l.unopenedDiscard || 0}${l.discardDate ? `<br><span class="muted" style="font-size:11px">${fmtD(l.discardDate)}</span>` : ''}</td>
+        <td>${l.residualML ? num(l.residualML) + ' mL<br><span class="muted" style="font-size:11px">≈ ' + num(l.residualML / DATA.vol[cur], 1) + ' 瓶</span>' : '<span class="muted">0</span>'}</td>
+        <td class="big">${num(l.wasteEq, 1)}${l.inProgress ? '<span class="muted">+</span>' : ''}</td>
+        <td>${pct(l.wastePct, l.inProgress)}</td>
+        <td>${l.lent || '<span class="muted">0</span>'}</td>
+        <td>${l.stockNow}</td>
+        <td>${recon}</td>
+      </tr>`;
+    }).join('');
+
+  document.getElementById('t2').innerHTML =
+    `<tr><th class="l">批號</th><th>到貨日</th><th>效期</th><th>到貨時剩餘效期</th><th>到貨後等幾天才開始用</th><th>首次使用</th><th>最後使用</th><th>有用的天數</th><th>開始用時剩餘效期</th><th>開封瓶數</th><th>用量</th><th>開封瓶利用率</th></tr>` +
+    lots.map(l => {
+      const wait = l.waitDays;
+      const waitC = wait === null ? '' : wait >= 25 ? 'neg' : wait >= 15 ? 'warn' : '';
+      const util = l.util;
+      const utilC = util === null ? 'b-prog' : util < 60 ? 'b-r' : util < 80 ? 'b-a' : 'b-g';
+      return `<tr class="${l.inProgress ? 'prog' : ''}">
+        <td class="l"><span class="lot">${l.lot}</span> ${l.inProgress ? '<span class="badge b-prog">進行中</span>' : ''}</td>
+        <td>${fmtD(l.firstRecv)}</td><td>${fmtD(l.expiry)}</td>
+        <td>${l.shelfAtRecv} 天</td>
+        <td class="${waitC}">${wait === null ? '<span class="muted">尚未開始</span>' : wait + ' 天'}</td>
+        <td>${fmtD(l.firstUse)}</td><td>${l.inProgress ? '<span class="muted">進行中</span>' : fmtD(l.lastUse)}</td>
+        <td>${l.useDays ? l.useDays + ' 天' : '—'}</td>
+        <td>${l.shelfAtFirstUse === null ? '—' : l.shelfAtFirstUse + ' 天'}</td>
+        <td>${l.opened}</td>
+        <td>${num(l.usedML, 1)} mL</td>
+        <td>${util === null ? '<span class="muted">—</span>' : `<span class="badge ${utilC}">${util}%</span>`}</td>
+      </tr>`;
+    }).join('');
+
+  // timeline
+  const T = s => new Date(s + 'T00:00:00').getTime();
+  const minT = Math.min(...lots.map(l => T(l.orderedAt || l.firstRecv)));
+  const maxT = Math.max(...lots.map(l => T(l.expiry)), T(DATA.today)) + 5 * 86400000;
+  const P = s => (100 * (T(s) - minT) / (maxT - minT));
+  const months = [];
+  for (let d = new Date(minT); d.getTime() <= maxT; d = new Date(d.getFullYear(), d.getMonth() + 1, 1)) {
+    const key = d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-01';
+    if (T(key) >= minT) months.push([key, (d.getMonth() + 1) + '月']);
+    if (!months.length) { /* first */ }
+  }
+  let tl = `<div class="axis"><div></div><div class="ticks">${months.map(([k, t]) => `<span style="left:${P(k)}%">${t}</span>`).join('')}</div></div>`;
+  tl += lots.map(l => {
+    const end = l.inProgress ? DATA.today : (l.lastUse || l.firstRecv);
+    let h = '';
+    if (l.firstUse) {
+      h += `<div class="seg wait" style="left:${P(l.firstRecv)}%;width:${Math.max(0.3, P(l.firstUse) - P(l.firstRecv))}%" title="到貨 ${l.firstRecv}，${l.waitDays} 天後才開始用"></div>`;
+      h += `<div class="seg use" style="left:${P(l.firstUse)}%;width:${Math.max(0.3, P(end) - P(l.firstUse))}%" title="使用 ${l.firstUse} ～ ${l.inProgress ? '進行中' : l.lastUse}"></div>`;
+      if (P(l.expiry) > P(end)) h += `<div class="seg left" style="left:${P(end)}%;width:${P(l.expiry) - P(end)}%" title="使用結束到效期"></div>`;
+    } else {
+      h += `<div class="seg wait" style="left:${P(l.firstRecv)}%;width:${Math.max(0.3, P(l.expiry) - P(l.firstRecv))}%" title="尚未開始使用"></div>`;
+    }
+    h += `<div class="tick" style="left:${P(l.expiry)}%" title="效期 ${l.expiry}"></div>`;
+    if (l.discardDate) h += `<div class="dot" style="left:${P(l.discardDate)}%" title="整瓶過期丟 ${l.unopenedDiscard} 瓶（${l.discardDate}）"></div>`;
+    h += `<div class="today" style="left:${P(DATA.today)}%" title="今天"></div>`;
+    return `<div class="tlrow"><div class="tlname">${l.lot}<br><span class="muted" style="font-weight:400">訂 ${l.orderedQty ?? '—'}／收 ${l.received}／丟 ${num(l.wasteEq, 1)}</span></div><div class="track">${h}</div></div>`;
+  }).join('');
+  tl += `<div class="legend"><span><i style="background:#cbd5e1"></i>到貨後等待</span><span><i style="background:#3F83D1"></i>使用期間</span><span><i style="background:#bfdbfe"></i>使用結束到效期</span><span><i style="background:#dc2626"></i>效期／過期丟棄</span></div>`;
+  document.getElementById('timeline').innerHTML = tl;
+
+  // insight
+  const dn = lots.filter(l => !l.inProgress);
+  const avgWait = dn.filter(l => l.waitDays !== null);
+  const aw = avgWait.length ? Math.round(avgWait.reduce((s, l) => s + l.waitDays, 0) / avgWait.length) : null;
+  const ord = lots.filter(l => l.orderedQty !== null);
+  const lead = lots.filter(l => l.leadDays !== null).map(l => l.leadDays);
+  document.getElementById('insight').innerHTML =
+    `<b>${DATA.names[cur]} 目前顯示的批號重點</b><ul>
+      <li>平均到貨後要等 <b>${aw ?? '—'} 天</b>才開始用（前一批還在用，新批號排隊）。</li>
+      <li>下單到到貨：${lead.length ? Math.min(...lead) + '～' + Math.max(...lead) + ' 天（差很多，下單要抓比較長的那端）' : '—'}。</li>
+      <li>已結束的批號合計進貨 ${num(recvDone)} 瓶，其中整瓶沒開就過期丟了 <b>${num(sum(done, 'unopenedDiscard'))} 瓶</b>，殘液折合 ${num(sum(done, 'residualML') / DATA.vol[cur], 1)} 瓶。</li>
+      <li>「帳務差」不是 0 的批號，代表當時的登記有對不上的地方（補登、校正、批號選錯等），值得回頭查。</li>
+    </ul>`;
+}
+render();
+</script>
+</body>
+</html>
