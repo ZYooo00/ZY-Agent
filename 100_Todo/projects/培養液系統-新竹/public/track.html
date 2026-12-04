@@ -1,0 +1,607 @@
+﻿<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+<title>培養液管理系統 — 培養液追蹤</title>
+<link rel="manifest" href="manifest.json"><meta name="apple-mobile-web-app-title" content="HC 培養液">
+<meta name="theme-color" content="#3F83D1">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<link rel="stylesheet" href="design.css?v=2">
+<script src="https://cdn.tailwindcss.com"></script>
+<script src="tailwind-config.js"></script>
+<link href="https://fonts.googleapis.com/css2?family=Figtree:wght@400;500;600;700&family=Noto+Sans+TC:wght@300;400;500;700&display=swap" rel="stylesheet">
+<script src="design.js" defer></script>
+<!-- Firebase Phase 9b bridge -->
+<script type="module">
+  import { initFirebaseApp, saveJinhuoRecord, appendKucunLog as appendLog,
+           getJinhuoRecords, getKucunChangelog, getKucunChangelogByRange, getLatestPandian, getPandianHistory,
+           getLatestBeipan, getOrders, getGlobalSettings, getStaffConfig, getProductsConfig } from './firebase-service.js?v=21';
+  try { await initFirebaseApp(); } catch(e) { console.error('[Firebase] 初始化失敗', e); }
+  window._fb = { saveJinhuoRecord, appendLog,
+                 getJinhuoRecords, getKucunChangelog, getKucunChangelogByRange, getLatestPandian, getPandianHistory,
+                 getLatestBeipan, getOrders, getGlobalSettings, getStaffConfig, getProductsConfig };
+  try {
+    const settings = await getGlobalSettings();
+    if (settings && typeof window.applyGlobalSettings === 'function') window.applyGlobalSettings(settings);
+  } catch (e) { console.warn('[global_settings] 讀取失敗，使用內建預設', e); }
+  try {
+    const rows = await getProductsConfig();
+    if (typeof window.resolveProductsFromConfig === 'function') window.resolveProductsFromConfig(rows);
+  } catch (e) { console.warn('[products_config] 讀取失敗，使用內建預設', e); }
+  window.__fbDone = true;
+  window.dispatchEvent(new CustomEvent('fb-ready'));
+</script>
+<style>
+#trk { --ink:#1e293b; --sub:#64748b; --line:#e2e8f0; --bg:#f8fafc; --blue:#3F83D1; --blue-l:#E8F1FC; --red:#dc2626; --amber:#d97706; --green:#16a34a; color:var(--ink); }
+#trk table { margin:0; } #trk h2 { font-size:16px; margin:28px 0 4px; font-weight:700; } #trk h3 { font-weight:700; }
+  #trk * { box-sizing: border-box; }
+  #trk .tabs { display:flex; gap:8px; margin:16px 0 8px; flex-wrap:wrap; align-items:center; }
+  #trk .tab { border:1px solid var(--line); background:#fff; padding:8px 18px; border-radius:999px; cursor:pointer; font-size:14px; font-weight:600; color:var(--sub); }
+  #trk .tab.on { background:var(--blue); border-color:var(--blue); color:#fff; }
+  #trk .spacer { flex:1; }
+  #trk .tog { font-size:13px; color:var(--sub); display:flex; align-items:center; gap:6px; cursor:pointer; }
+  #trk .cards { display:grid; grid-template-columns:repeat(auto-fit,minmax(150px,1fr)); gap:12px; margin:12px 0 20px; }
+  #trk .card { background:#fff; border:1px solid var(--line); border-radius:12px; padding:12px 16px; }
+  #trk .card .k { font-size:12px; color:var(--sub); }
+  #trk .card .v { font-size:24px; font-weight:700; margin-top:2px; }
+  #trk .card .v small { font-size:13px; font-weight:500; color:var(--sub); }
+  #trk h2 { font-size:16px; margin:28px 0 4px; }
+  #trk .note { font-size:12.5px; color:var(--sub); margin:0 0 10px; }
+  #trk .scroll { overflow-x:auto; background:#fff; border:1px solid var(--line); border-radius:12px; }
+  #trk table { border-collapse:collapse; width:100%; font-size:13.5px; }
+  #trk th { background:var(--blue-l); color:#2B68AE; text-align:center; padding:9px 10px; font-weight:700; white-space:nowrap; border-bottom:1px solid var(--line); position:sticky; top:0; }
+  #trk td { padding:9px 10px; border-bottom:1px solid #f1f5f9; text-align:center; white-space:nowrap; }
+  #trk td.l, #trk th.l { text-align:left; }
+  #trk tr:last-child td { border-bottom:none; }
+  #trk tr.prog td { background:#fafcff; }
+  #trk .lot { font-weight:700; }
+  #trk .badge { display:inline-block; padding:1px 8px; border-radius:999px; font-size:11.5px; font-weight:600; }
+  #trk .b-prog { background:#E8F1FC; color:#2B68AE; }
+  #trk .b-d { background:#ede9fe; color:#5b21b6; }
+  #trk .b-g { background:#dcfce7; color:#166534; } .b-a { background:#fef3c7; color:#92400e; } .b-r { background:#fee2e2; color:#b91c1c; }
+  #trk .muted { color:#94a3b8; }
+  #trk .neg { color:var(--red); font-weight:700; }
+  #trk .big { font-weight:700; }
+  #trk .warn { color:var(--amber); font-weight:600; }
+  #trk .tl { background:#fff; border:1px solid var(--line); border-radius:12px; padding:14px 18px; }
+  #trk .tlrow { display:grid; grid-template-columns:150px 1fr; align-items:center; gap:10px; margin:7px 0; }
+  #trk .tlname { font-size:12.5px; font-weight:700; }
+  #trk .track { position:relative; height:22px; background:#f1f5f9; border-radius:6px; }
+  #trk .seg { position:absolute; top:0; height:22px; border-radius:4px; }
+  #trk .seg.wait { background:#cbd5e1; } .seg.use { background:var(--blue); } .seg.left { background:#bfdbfe; opacity:.7; }
+  #trk .tick { position:absolute; top:-3px; width:2px; height:28px; background:var(--red); }
+  #trk .dot { position:absolute; top:5px; width:12px; height:12px; border-radius:50%; background:var(--red); border:2px solid #fff; transform:translateX(-6px); }
+  #trk .today { position:absolute; top:-4px; height:30px; border-left:2px dashed #475569; }
+  #trk .axis { display:grid; grid-template-columns:150px 1fr; gap:10px; }
+  #trk .axis .ticks { position:relative; height:18px; font-size:11px; color:var(--sub); }
+  #trk .axis .ticks span { position:absolute; transform:translateX(-50%); }
+  #trk .legend { display:flex; gap:16px; flex-wrap:wrap; font-size:12px; color:var(--sub); margin-top:10px; }
+  #trk .legend i { display:inline-block; width:14px; height:10px; border-radius:3px; margin-right:5px; vertical-align:middle; }
+  #trk .insight { background:#fff; border:1px solid var(--line); border-left:4px solid var(--blue); border-radius:8px; padding:12px 16px; font-size:13.5px; margin-top:20px; }
+  #trk input[type=date], #trk input[type=number] {border:1px solid var(--line);border-radius:6px;padding:4px 6px;font:inherit;font-size:13px}
+  #trk .insight ul { margin:6px 0 0 18px; padding:0; }
+  #trk .insight li { margin:3px 0; }
+</style>
+</head>
+<body>
+<script>
+(function(){
+  var h = location.hostname;
+  if(h !== 'stork-embryo-lab.web.app' && h !== 'stork-embryo-lab.firebaseapp.com'){
+    // 時間旅行：在 firebase-service 初始化前 override Date()，與備盤頁共用同一組 localStorage 模擬日期
+    var _sim = localStorage.getItem('test-simulated-date');
+    if(_sim){
+      var _Orig = Date;
+      window.Date = function(){
+        if(!arguments.length) return new _Orig(_sim + 'T00:00:00+08:00');
+        return new (Function.prototype.bind.apply(_Orig, [null].concat(Array.from(arguments))))();
+      };
+      window.Date.now   = function(){ return _Orig.now(); };
+      window.Date.parse = function(){ return _Orig.parse.apply(_Orig, arguments); };
+      window.Date.UTC   = function(){ return _Orig.UTC.apply(_Orig, arguments); };
+      window.Date.prototype = _Orig.prototype;
+    }
+  }
+})();
+</script>
+<!-- MOBILE NAV -->
+<div id="nav-overlay" onclick="closeNav()"></div>
+<div id="nav-drawer">
+  <div class="flex items-center gap-2 px-2 mb-4 pb-4 border-b border-slate-100">
+    <img src="icon-192.png?v=2" class="w-7 h-7 rounded-lg" alt="logo">
+    <span class="heading font-semibold text-slate-800 text-sm">培養液管理系統</span>
+  </div>
+  <div class="space-y-0.5">
+    <div class="sidebar-link" onclick="location.href='gupan.html'"><svg class="w-4 h-4 flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 012-2h2a2 2 0 012 2m-6 9l2 2 4-4"/></svg>明日估盤</div>
+    <div class="sidebar-link" onclick="location.href='beipan.html'"><svg class="w-4 h-4 flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19.428 15.428a2 2 0 00-1.022-.547l-2.387-.477a6 6 0 00-3.86.517l-.318.158a6 6 0 01-3.86.517L6.05 15.21a2 2 0 00-1.806.547M8 4h8l-1 1v5.172a2 2 0 00.586 1.414l5 5c1.26 1.26.367 3.414-1.415 3.414H4.828c-1.782 0-2.674-2.154-1.414-3.414l5-5A2 2 0 009 10.172V5L8 4z"/></svg>明日備盤</div>
+    <div class="sidebar-link" onclick="location.href='pandian.html'"><svg class="w-4 h-4 flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 012-2h2a2 2 0 012 2M9 12h6m-6 4h6"/></svg>盤點管理</div>
+    <div class="sidebar-link" onclick="location.href='order.html'"><svg class="w-4 h-4 flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M3 3h2l.4 2M7 13h10l4-8H5.4M7 13L5.4 5M7 13l-2.293 2.293c-.63.63-.184 1.707.707 1.707H17m0 0a2 2 0 100 4 2 2 0 000-4zm-8 2a2 2 0 11-4 0 2 2 0 014 0z"/></svg>訂貨管理</div>
+    <div class="sidebar-link" onclick="location.href='jinhuo.html'"><svg class="w-4 h-4 flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M20 7l-8-4-8 4m16 0l-8 4m8-4v10l-8 4m0-10L4 7m8 4v10M4 7v10l8 4"/></svg>進貨記錄</div>
+    <div class="sidebar-link" onclick="location.href='kucun.html'"><svg class="w-4 h-4 flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 19v-6a2 2 0 00-2-2H5a2 2 0 00-2 2v6a2 2 0 002 2h2a2 2 0 002-2zm0 0V9a2 2 0 012-2h2a2 2 0 012 2v10m-6 0a2 2 0 002 2h2a2 2 0 002-2m0 0V5a2 2 0 012-2h2a2 2 0 012 2v14a2 2 0 01-2 2h-2a2 2 0 01-2-2z"/></svg>庫存總覽</div>
+      <div class="sidebar-link" onclick="location.href='track.html'"><svg class="w-4 h-4 flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M3 17l6-6 4 4 8-8M14 7h7v7"/></svg>培養液追蹤</div>
+  </div>
+  <div class="mt-auto pt-4 border-t border-slate-100">
+    <div class="sidebar-link" onclick="location.href='admin.html'">
+      <svg fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M10.325 4.317c.426-1.756 2.924-1.756 3.35 0a1.724 1.724 0 002.573 1.066c1.543-.94 3.31.826 2.37 2.37a1.724 1.724 0 001.065 2.572c1.756.426 1.756 2.924 0 3.35a1.724 1.724 0 00-1.066 2.573c.94 1.543-.826 3.31-2.37 2.37a1.724 1.724 0 00-2.572 1.065c-.426 1.756-2.924 1.756-3.35 0a1.724 1.724 0 00-2.573-1.066c-1.543.94-3.31-.826-2.37-2.37a1.724 1.724 0 00-1.065-2.572c-1.756-.426-1.756-2.924 0-3.35a1.724 1.724 0 001.066-2.573c-.94-1.543.826-3.31 2.37-2.37.996.608 2.296.07 2.572-1.065z"/><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 12a3 3 0 11-6 0 3 3 0 016 0z"/></svg>
+      後台設定
+    </div>
+  </div>
+</div>
+
+<!-- HEADER -->
+<header class="fixed top-0 left-0 right-0 h-14 bg-white border-b border-slate-200 flex items-center justify-between px-4 z-30 shadow-sm">
+  <div class="flex items-center gap-3">
+    <button class="md:hidden w-9 h-9 flex items-center justify-center rounded-lg hover:bg-slate-100 text-slate-500" onclick="openNav()">
+      <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 6h16M4 12h16M4 18h16"/></svg>
+    </button>
+    <img src="icon-192.png?v=2" class="w-7 h-7 rounded-lg" alt="logo">
+    <span class="heading font-semibold text-slate-800 text-base">培養液管理系統</span>
+  </div>
+  <div class="flex items-center gap-3">
+    <span class="text-sm text-slate-500 tabular hidden md:block" id="today-display"></span>
+    <span id="fetch-time-badge" class="hidden items-center gap-1 text-xs text-slate-400 md:flex"></span>
+    <div class="w-8 h-8 rounded-full bg-primary-light flex items-center justify-center text-xs font-bold text-primary-dark">ZY</div>
+  </div>
+</header>
+
+<!-- LAYOUT -->
+<div class="flex min-h-screen pt-14">
+
+  <!-- DESKTOP SIDEBAR -->
+  <aside class="hidden md:flex fixed left-0 top-14 bottom-0 w-52 bg-white border-r border-slate-200 z-20 flex-col py-4">
+    <div class="px-3 space-y-0.5">
+      <div class="sidebar-link" onclick="location.href='gupan.html'"><svg class="w-4 h-4 flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 012-2h2a2 2 0 012 2m-6 9l2 2 4-4"/></svg>明日估盤</div>
+      <div class="sidebar-link" onclick="location.href='beipan.html'"><svg class="w-4 h-4 flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19.428 15.428a2 2 0 00-1.022-.547l-2.387-.477a6 6 0 00-3.86.517l-.318.158a6 6 0 01-3.86.517L6.05 15.21a2 2 0 00-1.806.547M8 4h8l-1 1v5.172a2 2 0 00.586 1.414l5 5c1.26 1.26.367 3.414-1.415 3.414H4.828c-1.782 0-2.674-2.154-1.414-3.414l5-5A2 2 0 009 10.172V5L8 4z"/></svg>明日備盤</div>
+      <div class="sidebar-link" onclick="location.href='pandian.html'"><svg class="w-4 h-4 flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 012-2h2a2 2 0 012 2M9 12h6m-6 4h6"/></svg>盤點管理</div>
+      <div class="sidebar-link" onclick="location.href='order.html'"><svg class="w-4 h-4 flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M3 3h2l.4 2M7 13h10l4-8H5.4M7 13L5.4 5M7 13l-2.293 2.293c-.63.63-.184 1.707.707 1.707H17m0 0a2 2 0 100 4 2 2 0 000-4zm-8 2a2 2 0 11-4 0 2 2 0 014 0z"/></svg>訂貨管理</div>
+      <div class="sidebar-link" onclick="location.href='jinhuo.html'"><svg class="w-4 h-4 flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M20 7l-8-4-8 4m16 0l-8 4m8-4v10l-8 4m0-10L4 7m8 4v10M4 7v10l8 4"/></svg>進貨記錄</div>
+      <div class="sidebar-link" onclick="location.href='kucun.html'"><svg class="w-4 h-4 flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 19v-6a2 2 0 00-2-2H5a2 2 0 00-2 2v6a2 2 0 002 2h2a2 2 0 002-2zm0 0V9a2 2 0 012-2h2a2 2 0 012 2v10m-6 0a2 2 0 002 2h2a2 2 0 002-2m0 0V5a2 2 0 012-2h2a2 2 0 012 2v14a2 2 0 01-2 2h-2a2 2 0 01-2-2z"/></svg>庫存總覽</div>
+      <div class="sidebar-link" onclick="location.href='track.html'"><svg class="w-4 h-4 flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M3 17l6-6 4 4 8-8M14 7h7v7"/></svg>培養液追蹤</div>
+    </div>
+    <div class="mt-auto px-3 pt-4 border-t border-slate-100">
+      <div class="sidebar-link" onclick="location.href='admin.html'"><svg class="w-4 h-4 flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M10.325 4.317c.426-1.756 2.924-1.756 3.35 0a1.724 1.724 0 002.573 1.066c1.543-.94 3.31.826 2.37 2.37a1.724 1.724 0 001.065 2.572c1.756.426 1.756 2.924 0 3.35a1.724 1.724 0 00-1.066 2.573c.94 1.543-.826 3.31-2.37 2.37a1.724 1.724 0 00-2.572 1.065c-.426 1.756-2.924 1.756-3.35 0a1.724 1.724 0 00-2.573-1.066c-1.543.94-3.31-.826-2.37-2.37a1.724 1.724 0 00-1.065-2.572c-1.756-.426-1.756-2.924 0-3.35a1.724 1.724 0 001.066-2.573c-.94-1.543.826-3.31 2.37-2.37.996.608 2.296.07 2.572-1.065z"/><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 12a3 3 0 11-6 0 3 3 0 016 0z"/></svg>後台設定</div>
+    </div>
+  </aside>
+
+  <!-- MAIN -->
+  <main class="flex-1 min-w-0 md:ml-52 px-4 md:px-6 py-5 pb-28 md:pb-10">
+    <div id="trk">
+      <h1 class="heading text-2xl font-bold text-slate-800">培養液追蹤</h1>
+      <div class="text-sm text-slate-500" id="meta" style="margin-top:2px">載入中…</div>
+      <div id="trkStatus" class="text-sm text-slate-500" style="margin:16px 0">資料載入中，請稍候（需讀取近 1 年紀錄）…</div>
+      
+  <div class="tabs" id="tabs"></div>
+  <div id="pgOver">
+  <h2>④ 下單日 → 到貨日（交期）</h2>
+  <p class="note">以訂單單據上的下單日，對應進貨登記的到貨日。亞樸的三個品項（Gx-IVF、GxTL、Glue）放在同一張表，同一天下的單可以直接比較。</p>
+  <div class="scroll"><table id="tLead"></table></div>
+  <div class="insight" id="leadNotes" style="margin-top:12px"></div>
+  <h3 style="font-size:14px;margin:18px 0 6px">弘優（H5GT）</h3>
+  <div class="scroll"><table id="tLead2"></table></div>
+
+  <h2>⑤ 下次下單日（以交期往前推）</h2>
+  <p class="note">下單日 ＝ 庫存預估撐到的日期 − 交期。「撐到」是依目前未開封瓶數和近期開瓶頻率推算；交期用上面實際查到的天數。</p>
+  <div class="scroll"><table id="tPlan"></table></div>
+
+
+  <h2>⑥ 訂貨試算（貼上亞樸效期表後，算這次該訂幾瓶）</h2>
+  <p class="note">庫存為進頁面當下，依進貨與庫存異動紀錄即時推算（已開封那瓶以剩半瓶估計）。填「新批號效期」就會算；H5GT 沒有效期表，效期預設＝下單日＋70 天。建議量 ＝ 撐到下一批新貨到達所需瓶數，且不超過新批號效期內開得完的瓶數。</p>
+  <div class="scroll"><table id="tCalc"></table></div>
+  <div class="insight" id="calcNotes"></div>
+  </div>
+  <div id="pgProd" style="display:none">
+  <div class="cards" id="cards"></div>
+
+  <h2>① 當初訂了幾瓶、最後丟了幾瓶</h2>
+  <p class="note">「損耗」＝ 整瓶沒開就過期 ＋ 開封後剩下的殘液折合成瓶。標示「進行中」的批號還沒用完，損耗數字之後可能還會增加。<br><b>同一個批號分次到貨時，每一次到貨各佔一列，分開計算。</b>系統的使用與丟棄紀錄只記批號、沒記是哪一次到貨的瓶子，所以用「先到先用」估算：先開早到的瓶子，沒開就過期的視為最後到貨那批；開封後的用量與殘液，歸給當時正在用的那一批。</p>
+  <div class="scroll"><table id="t1"></table></div>
+
+  <h2>② 使用方式與使用效率</h2>
+  <p class="note">「到貨後等幾天才開始用」越長，代表新批號在排隊，能用的效期就越少。「開封瓶利用率」＝ 實際用掉的量 ÷ 開的瓶數 × 瓶容量，越低代表開封後沒用完就過期。</p>
+  <div class="scroll"><table id="t2"></table></div>
+
+  <h2>③ 每個批號的時間軸</h2>
+  <p class="note">灰色＝到貨後等待、藍色＝使用期間、淺藍＝使用結束到效期之間、紅線＝效期、紅點＝整瓶過期丟棄日、虛線＝今天。</p>
+  <div class="tl" id="timeline"></div>
+
+  <div class="insight" id="insight"></div>
+  </div>
+
+    </div>
+  </main>
+</div>
+<script src="shared.js?v=30"></script>
+<script>
+let DATA = null;
+const fmtD = s => s ? s.slice(5).replace('-', '/') : '—';
+const num = (n, dp = 0) => (n === null || n === undefined) ? '—' : Number(n).toFixed(dp).replace(/\.0+$/, '');
+let cur = 'over', showAll = false;
+
+function pct(p, prog) {
+  if (prog) return '<span class="muted">進行中</span>';
+  const c = p >= 35 ? 'b-r' : p >= 15 ? 'b-a' : 'b-g';
+  return `<span class="badge ${c}">${p}%</span>`;
+}
+function shown() {
+  const all = DATA.lots[cur];
+  if (showAll) return all;
+  const order = [];
+  all.forEach(l => { if (!order.includes(l.lot)) order.push(l.lot); });
+  const keep = new Set(order.slice(-5));
+  return all.filter(l => keep.has(l.lot));
+}
+function lotLabel(l) {
+  return '<span class="lot">' + l.lot + '</span>' + (l.dCount > 1 ? ' <span class="badge b-d">第 ' + l.dIndex + '／' + l.dCount + ' 次到貨</span>' : '');
+}
+function render() {
+  const isOver = cur === 'over';
+  document.getElementById('pgOver').style.display = isOver ? '' : 'none';
+  document.getElementById('pgProd').style.display = isOver ? 'none' : '';
+  document.getElementById('tabs').innerHTML =
+    '<button class="tab ' + (isOver ? 'on' : '') + '" onclick="cur=\'over\';render()">總覽（交期・下次下單・訂貨試算）</button>' +
+    Object.keys(DATA.names).map(k => '<button class="tab ' + (k === cur ? 'on' : '') + '" onclick="cur=\'' + k + '\';render()">' + DATA.names[k] + '</button>').join('') +
+    (isOver ? '' : '<span class="spacer"></span><label class="tog"><input type="checkbox" ' + (showAll ? 'checked' : '') + ' onchange="showAll=this.checked;render()"> 顯示全部批號（預設只看最近 5 批）</label>');
+  if (isOver) { document.getElementById('meta').textContent = '資料來源：系統即時資料｜產生日期 ' + DATA.today + '｜亞樸三品項與弘優 H5GT 的共用資訊'; return; }
+  document.getElementById('meta').textContent =
+    `資料來源：系統即時資料（進貨紀錄＋庫存異動紀錄＋12/3 備盤快照）｜產生日期 ${DATA.today}｜瓶容量 ${DATA.vol[cur]} mL｜開封後效期 ${DATA.openLife[cur]} 天`;
+  const lots = shown();
+  const done = lots.filter(l => !l.inProgress);
+  const sum = (arr, k) => arr.reduce((s, l) => s + (l[k] || 0), 0);
+  const ordered = lots.filter(l => l.orderedQty !== null);
+  const wasteEqDone = sum(done, 'wasteEq'), recvDone = sum(done, 'received');
+  document.getElementById('cards').innerHTML = [
+    ['當初訂購合計', num(sum(ordered, 'orderedQty')) + ' <small>瓶</small>'],
+    ['實收合計', num(sum(lots, 'received')) + ' <small>瓶</small>'],
+    ['已開封', num(sum(lots, 'opened')) + ' <small>瓶</small>'],
+    ['整瓶沒開就過期', num(sum(lots, 'unopenedDiscard')) + ' <small>瓶</small>'],
+    ['殘液折合', num(sum(lots, 'residualML') / DATA.vol[cur], 1) + ' <small>瓶（' + num(sum(lots, 'residualML')) + ' mL）</small>'],
+    ['已結束批號損耗率', (recvDone ? Math.round(100 * wasteEqDone / recvDone) : 0) + '<small>%</small>'],
+  ].map(([k, v]) => `<div class="card"><div class="k">${k}</div><div class="v">${v}</div></div>`).join('');
+
+  document.getElementById('t1').innerHTML =
+    `<tr><th class="l">批號</th><th>下單日</th><th>當初訂購</th><th>到貨（日期×瓶數）</th><th>下單到到貨</th><th>實收</th><th>開封</th><th>整瓶過期丟</th><th>殘液丟</th><th>損耗合計（瓶）</th><th>損耗率</th><th>借出／退回</th><th>現存未開封</th><th title="實收＋校正 − 開封 − 整瓶丟 − 借出 − 現存。不是 0 代表帳上有對不上的地方">帳務差</th></tr>` +
+    lots.map(l => {
+      const dv = l.deliveries.map(x => `${fmtD(x.at)}×${x.qty}`).join('、');
+      const diffQ = l.orderedQty !== null && l.orderedQty !== l.received;
+      const recon = l.recon === 0 ? '<span class="muted">0</span>' : `<span class="neg">${l.recon > 0 ? '+' : ''}${num(l.recon, 1)}</span>`;
+      return `<tr class="${l.inProgress ? 'prog' : ''}">
+        <td class="l">${lotLabel(l)} ${l.inProgress ? '<span class="badge b-prog">進行中</span>' : ''}</td>
+        <td>${l.orderedAt ? fmtD(l.orderedAt) : '<span class="muted">—</span>'}</td>
+        <td class="big">${l.orderedQty !== null ? l.orderedQty : '<span class="muted" title="較早期的進貨沒有訂購紀錄">—</span>'}</td>
+        <td>${dv}</td>
+        <td>${l.leadDays !== null ? l.leadDays + ' 天' : '<span class="muted">—</span>'}</td>
+        <td class="big ${diffQ ? 'warn' : ''}" ${diffQ && l.notes.length ? `title="${l.notes.join('；')}"` : ''}>${l.received}</td>
+        <td>${l.opened}</td>
+        <td class="${l.unopenedDiscard ? 'neg' : 'muted'}">${l.unopenedDiscard || 0}${l.discardDate ? `<br><span class="muted" style="font-size:11px">${fmtD(l.discardDate)}</span>` : ''}</td>
+        <td>${l.residualML ? num(l.residualML) + ' mL<br><span class="muted" style="font-size:11px">≈ ' + num(l.residualML / DATA.vol[cur], 1) + ' 瓶</span>' : '<span class="muted">0</span>'}</td>
+        <td class="big">${num(l.wasteEq, 1)}${l.inProgress ? '<span class="muted">+</span>' : ''}</td>
+        <td>${pct(l.wastePct, l.inProgress)}</td>
+        <td>${l.lent || '<span class="muted">0</span>'}</td>
+        <td>${l.stockNow}</td>
+        <td>${recon}</td>
+      </tr>`;
+    }).join('');
+
+  document.getElementById('t2').innerHTML =
+    `<tr><th class="l">批號</th><th>到貨日</th><th>效期</th><th>到貨時剩餘效期</th><th>到貨後等幾天才開始用</th><th>首次使用</th><th>最後使用</th><th>有用的天數</th><th>開始用時剩餘效期</th><th>開封瓶數</th><th>用量</th><th>開封瓶利用率</th></tr>` +
+    lots.map(l => {
+      const wait = l.waitDays;
+      const waitC = wait === null ? '' : wait >= 25 ? 'neg' : wait >= 15 ? 'warn' : '';
+      const util = l.util;
+      const utilC = util === null ? 'b-prog' : util < 60 ? 'b-r' : util < 80 ? 'b-a' : 'b-g';
+      return `<tr class="${l.inProgress ? 'prog' : ''}">
+        <td class="l">${lotLabel(l)} ${l.inProgress ? '<span class="badge b-prog">進行中</span>' : ''}</td>
+        <td>${fmtD(l.firstRecv)}</td><td>${fmtD(l.expiry)}</td>
+        <td>${l.shelfAtRecv} 天</td>
+        <td class="${waitC}">${wait === null ? '<span class="muted">尚未開始</span>' : wait + ' 天'}</td>
+        <td>${fmtD(l.firstUse)}</td><td>${l.inProgress ? '<span class="muted">進行中</span>' : fmtD(l.lastUse)}</td>
+        <td>${l.useDays ? l.useDays + ' 天' : '—'}</td>
+        <td>${l.shelfAtFirstUse === null ? '—' : l.shelfAtFirstUse + ' 天'}</td>
+        <td>${l.opened}</td>
+        <td>${num(l.usedML, 1)} mL</td>
+        <td>${util === null ? '<span class="muted">—</span>' : `<span class="badge ${utilC}">${util}%</span>`}</td>
+      </tr>`;
+    }).join('');
+
+  // timeline
+  const T = s => new Date(s + 'T00:00:00').getTime();
+  const minT = Math.min(...lots.map(l => T(l.orderedAt || l.firstRecv)));
+  const maxT = Math.max(...lots.map(l => T(l.expiry)), T(DATA.today)) + 5 * 86400000;
+  const P = s => (100 * (T(s) - minT) / (maxT - minT));
+  const months = [];
+  for (let d = new Date(minT); d.getTime() <= maxT; d = new Date(d.getFullYear(), d.getMonth() + 1, 1)) {
+    const key = d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-01';
+    if (T(key) >= minT) months.push([key, (d.getMonth() + 1) + '月']);
+    if (!months.length) { /* first */ }
+  }
+  let tl = `<div class="axis"><div></div><div class="ticks">${months.map(([k, t]) => `<span style="left:${P(k)}%">${t}</span>`).join('')}</div></div>`;
+  tl += lots.map(l => {
+    const end = l.inProgress ? DATA.today : (l.lastUse || l.firstRecv);
+    let h = '';
+    if (l.firstUse) {
+      h += `<div class="seg wait" style="left:${P(l.firstRecv)}%;width:${Math.max(0.3, P(l.firstUse) - P(l.firstRecv))}%" title="到貨 ${l.firstRecv}，${l.waitDays} 天後才開始用"></div>`;
+      h += `<div class="seg use" style="left:${P(l.firstUse)}%;width:${Math.max(0.3, P(end) - P(l.firstUse))}%" title="使用 ${l.firstUse} ～ ${l.inProgress ? '進行中' : l.lastUse}"></div>`;
+      if (P(l.expiry) > P(end)) h += `<div class="seg left" style="left:${P(end)}%;width:${P(l.expiry) - P(end)}%" title="使用結束到效期"></div>`;
+    } else {
+      h += `<div class="seg wait" style="left:${P(l.firstRecv)}%;width:${Math.max(0.3, P(l.expiry) - P(l.firstRecv))}%" title="尚未開始使用"></div>`;
+    }
+    h += `<div class="tick" style="left:${P(l.expiry)}%" title="效期 ${l.expiry}"></div>`;
+    if (l.discardDate) h += `<div class="dot" style="left:${P(l.discardDate)}%" title="整瓶過期丟 ${l.unopenedDiscard} 瓶（${l.discardDate}）"></div>`;
+    h += `<div class="today" style="left:${P(DATA.today)}%" title="今天"></div>`;
+    return `<div class="tlrow"><div class="tlname">${l.lot}${l.dCount > 1 ? ' · 第' + l.dIndex + '次到貨' : ''}<br><span class="muted" style="font-weight:400">訂 ${l.orderedQty ?? '—'}／收 ${l.received}／丟 ${num(l.wasteEq, 1)}</span></div><div class="track">${h}</div></div>`;
+  }).join('');
+  tl += `<div class="legend"><span><i style="background:#cbd5e1"></i>到貨後等待</span><span><i style="background:#3F83D1"></i>使用期間</span><span><i style="background:#bfdbfe"></i>使用結束到效期</span><span><i style="background:#dc2626"></i>效期／過期丟棄</span></div>`;
+  document.getElementById('timeline').innerHTML = tl;
+
+  // insight
+  const dn = lots.filter(l => !l.inProgress);
+  const avgWait = dn.filter(l => l.waitDays !== null);
+  const aw = avgWait.length ? Math.round(avgWait.reduce((s, l) => s + l.waitDays, 0) / avgWait.length) : null;
+  const ord = lots.filter(l => l.orderedQty !== null);
+  const lead = lots.filter(l => l.leadDays !== null).map(l => l.leadDays);
+  document.getElementById('insight').innerHTML =
+    `<b>${DATA.names[cur]} 目前顯示的批號重點</b><ul>
+      <li>平均到貨後要等 <b>${aw ?? '—'} 天</b>才開始用（前一批還在用，新批號排隊）。</li>
+      <li>下單到到貨：${lead.length ? Math.min(...lead) + '～' + Math.max(...lead) + ' 天（差很多，下單要抓比較長的那端）' : '—'}。</li>
+      <li>已結束的批號合計進貨 ${num(recvDone)} 瓶，其中整瓶沒開就過期丟了 <b>${num(sum(done, 'unopenedDiscard'))} 瓶</b>，殘液折合 ${num(sum(done, 'residualML') / DATA.vol[cur], 1)} 瓶。</li>
+      <li>「帳務差」不是 0 的批號，代表當時的登記有對不上的地方（補登、校正、批號選錯等），值得回頭查。</li>
+    </ul>`;
+}
+const WD = '日一二三四五六';
+const wdOf = s => WD[new Date(s + 'T00:00:00').getDay()];
+const pad2 = n => String(n).padStart(2, '0');
+const addD = (s, n) => { const d = new Date(s + 'T00:00:00'); d.setDate(d.getDate() + n); return d.getFullYear() + '-' + pad2(d.getMonth() + 1) + '-' + pad2(d.getDate()); };
+const fmtW = s => fmtD(s) + '（' + wdOf(s) + '）';
+const median = a => { const b = [...a].sort((x, y) => x - y); const m = b.length >> 1; return b.length % 2 ? b[m] : (b[m - 1] + b[m]) / 2; };
+
+function renderLead() {
+  const YAPU = DATA.yapu;
+  const by = {};
+  YAPU.forEach(p => DATA.lots[p].forEach(r => { if (r.orderedAt) ((by[r.orderedAt] ||= {})[p] ||= []).push(r); }));
+  const dates = Object.keys(by).sort();
+  const valid = r => r.leadDays !== null && r.leadDays > 0;
+  const cell = rs => {
+    if (!rs) return '<span class="muted">—</span>';
+    return rs.map(r => {
+      if (!valid(r)) return '<span class="muted">' + fmtW(r.firstRecv) + '　當天到（補登）</span>';
+      const c = r.leadDays >= 25 ? 'neg' : r.leadDays >= 15 ? 'warn' : '';
+      return '<div>' + fmtW(r.firstRecv) + '　<b class="' + c + '">' + r.leadDays + ' 天</b><br><span class="muted" style="font-size:11px">訂 ' + (r.orderedQty ?? '—') + '／收 ' + r.received + '</span></div>';
+    }).join('');
+  };
+  let h = '<tr><th class="l">下單日</th>' + YAPU.map(p => '<th>' + DATA.names[p] + '<br><span style="font-weight:400">到貨日　交期</span></th>').join('') + '</tr>';
+  dates.forEach(d => { h += '<tr><td class="l big">' + fmtW(d) + '</td>' + YAPU.map(p => '<td>' + cell(by[d][p]) + '</td>').join('') + '</tr>'; });
+  const leads = (p, from) => DATA.lots[p].filter(r => valid(r) && (!from || r.orderedAt >= from)).map(r => r.leadDays);
+  const stat = (label, from) => '<tr style="background:#f8fafc"><td class="l"><b>' + label + '</b></td>' + YAPU.map(p => {
+    const a = leads(p, from);
+    return '<td>' + (a.length ? '最短 <b>' + Math.min(...a) + '</b>　中位 <b>' + median(a) + '</b>　最長 <b>' + Math.max(...a) + '</b> 天<br><span class="muted" style="font-size:11px">共 ' + a.length + ' 次</span>' : '—') + '</td>';
+  }).join('') + '</tr>';
+  h += stat('近 4 次（8/24 起）', '2026-08-24') + stat('全部可用資料（半年）', null);
+  document.getElementById('tLead').innerHTML = h;
+  document.getElementById('leadNotes').innerHTML =
+    '<b>核對時發現的資料問題（這些不納入統計）</b><ul>' +
+    '<li>6/10 的三張單據（GxTL 5、Gx-IVF 12、Glue 8）對應的到貨日是 <b>6/9</b>，比單據日期還早一天，是事後補登的單據，真正下單日不明。</li>' +
+    '<li>Glue 7/27「訂 4、當天到貨」也是補登。</li>' +
+    '<li>Gx-IVF 7/2 到貨 6 瓶（批 514331）沒有連到任何訂單；5/27 到貨的 GxTL、Gx-IVF 也沒有下單紀錄。</li>' +
+    '<li><b>同一天下單，Gx-IVF 常比 GxTL、Glue 早到</b>：6/27 下單，Gx-IVF 10 天到、GxTL 25 天才到；9/17 下單，Gx-IVF 3 天、GxTL／Glue 13 天。推測 Gx-IVF 亞樸多半有現貨，GxTL 有時要向原廠叫貨。</li>' +
+    '<li>8/24 之後的 4 次下單，GxTL／Glue 都在 9～17 天內到；較早的 6/27、7/24 兩次是 25～27 天。</li></ul>';
+
+  const hy = (DATA.lots.h5gt || []).filter(r => r.orderedAt);
+  let h2 = '<tr><th class="l">下單日</th><th>到貨日</th><th>交期</th><th>訂購</th><th>實收</th><th>到貨時剩餘效期</th></tr>';
+  hy.forEach(r => { h2 += '<tr><td class="l big">' + fmtW(r.orderedAt) + '</td><td>' + fmtW(r.firstRecv) + '</td><td><b>' + r.leadDays + ' 天</b></td><td>' + r.orderedQty + '</td><td>' + r.received + '</td><td>' + r.shelfAtRecv + ' 天</td></tr>'; });
+  const hl = hy.map(r => r.leadDays);
+  DATA.pending.filter(p => p.item === 'm-h5gt').forEach(p => {
+    h2 += '<tr class="prog"><td class="l big">' + fmtW(p.orderedAt) + '</td><td><b>預估 ' + fmtD(addD(p.orderedAt, 24)) + '～' + fmtD(addD(p.orderedAt, 26)) + '</b><br><span class="muted" style="font-size:11px">單據狀態：待收</span></td><td>預估 24～26 天</td><td>' + p.qty + '</td><td>—</td><td>預估約 45 天</td></tr>';
+  });
+  h2 += '<tr style="background:#f8fafc"><td class="l"><b>統計（' + hl.length + ' 次）</b></td><td colspan="5">最短 <b>' + Math.min(...hl) + '</b>　中位 <b>' + median(hl) + '</b>　最長 <b>' + Math.max(...hl) + '</b> 天；批號前 6 碼是生產日，等於下單日，代表接單後才生產，效期固定從生產日起 70 天</td></tr>';
+  document.getElementById('tLead2').innerHTML = h2;
+}
+
+function renderPlan() {
+  let h = '<tr><th class="l">品項</th><th>庫存預估撐到</th><th>交期（一般／最慢）</th><th>最晚下單日<br><span style="font-weight:400">（用最慢交期）</span></th><th>用一般交期的下單日</th><th class="l">提醒</th></tr>';
+  Object.keys(DATA.names).forEach(pid => {
+    const c = CALC[pid], r = calcOne(pid, DATA.today, '', DATA.today, c.lead);
+    const end = fd(r.U);
+    const warn = r.doomed.map(x => '<span class="warn">' + x + '</span>').join('<br>') || '<span class="muted">—</span>';
+    h += '<tr><td class="l big">' + c.name + '</td><td>' + fmtW(end) + '</td><td>' + c.lead + '／' + c.leadMax + ' 天</td><td><b>' + fmtW(addD(end, -c.leadMax)) + '</b></td><td>' + fmtW(addD(end, -c.lead)) + '</td><td class="l" style="white-space:normal;min-width:240px">' + warn + '</td></tr>';
+  });
+  document.getElementById('tPlan').innerHTML = h;
+}
+function boot() {
+  renderLead(); renderPlan(); render(); renderCalc();
+  document.getElementById('leadNotes').innerHTML = '<b>怎麼看交期</b><ul><li>交期＝訂單的下單日到進貨登記的到貨日；到貨日早於或等於下單日的是補登，不納入統計。</li><li>「交期（一般／最慢）」取最近 4 次有效資料的中位數與最大值。</li><li>同一天下單的不同品項常不同時到貨，建議每個品項各自抓交期。</li></ul>';
+}
+
+// ── ⑥ 訂貨試算 ──
+let CALC = {};
+const DAY = 86400000;
+const pd = (s) => new Date(s + 'T00:00:00').getTime();
+const fd = (ms) => { const d = new Date(ms); return d.getFullYear() + '-' + String(d.getMonth()+1).padStart(2,'0') + '-' + String(d.getDate()).padStart(2,'0'); };
+const mdw = (ms) => { const d = new Date(ms); return (d.getMonth()+1) + '/' + d.getDate() + '(' + '日一二三四五六'[d.getDay()] + ')'; };
+function calcOne(pid, orderDate, expStr, nextOrder, lead) {
+  const c = CALC[pid], iv = c.iv * DAY, t0 = pd(orderDate);
+  const lots = DATA.stockLots.filter(x => x.id === pid && x.unopened > 0).sort((a,b) => a.exp < b.exp ? -1 : 1);
+  const open = DATA.stockLots.filter(x => x.id === pid && x.remaining > 0)[0];
+  let t = t0, doomed = [], notes = [];
+  if (open) { const left = Math.min(open.remaining / (c.vol / c.iv), c.life) * DAY; t = t0 + left; }
+  const supplyOpen = t;
+  lots.forEach(L => {
+    let ok = 0, bad = 0;
+    for (let i = 0; i < L.unopened; i++) { if (t <= pd(L.exp)) { t += iv; ok++; } else bad++; }
+    if (bad) doomed.push(L.lot + '（效期 ' + L.exp.slice(5) + '）約 ' + bad + ' 瓶來不及開');
+  });
+  const U = t;
+  const arrive = t0 + lead * DAY;
+  const E = expStr ? pd(expStr) : (c.shelf ? t0 + c.shelf * DAY : null);
+  const nextArr = pd(nextOrder) + lead * DAY;
+  const need = Math.max(0, Math.ceil((nextArr - Math.max(U, arrive)) / iv));
+  let usable = null, sug = null;
+  if (E) { usable = Math.max(0, Math.floor((E - Math.max(U, arrive)) / iv) + 1); sug = Math.min(usable, need); }
+  return { U, arrive, gap: Math.max(0, Math.round((arrive - U) / DAY)), need, usable, sug, doomed, E, nextArr };
+}
+function renderCalc() {
+  const today = DATA.today;
+  const saved = window._calcIn || {};
+  let h = '<tr><th class="l">品項</th><th>下單日</th><th>新批號效期</th><th>預計交期(天)</th><th>下次下單日</th><th>現有庫存開始不夠／換新批號</th><th>斷貨天數</th><th>效期內最多開得完</th><th>撐到下批所需</th><th>建議訂購</th><th class="l">提醒</th></tr>';
+  ['givf','gxtl','glue','h5gt'].forEach(pid => {
+    const c = CALC[pid], s = saved[pid] || {};
+    const od = s.od || today, nx = s.nx || fd(pd(today) + 30 * DAY), ld = s.ld || c.lead, ex = s.ex || '';
+    const r = calcOne(pid, od, ex, nx, +ld);
+    const warn = []; if (r.gap > 0) warn.push('<span class="neg">到貨前會斷貨 ' + r.gap + ' 天，需提早下單或借貨</span>');
+    r.doomed.forEach(x => warn.push('<span class="warn">' + x + '</span>'));
+    if (!ex && !c.shelf) warn.push('<span class="muted">請填新批號效期</span>');
+    h += '<tr><td class="l big">' + c.name + '</td>'
+      + '<td><input type="date" data-p="' + pid + '" data-k="od" value="' + od + '"></td>'
+      + '<td><input type="date" data-p="' + pid + '" data-k="ex" value="' + ex + '" placeholder="' + (c.shelf ? '預設+70天' : '') + '"></td>'
+      + '<td><input type="number" style="width:60px" data-p="' + pid + '" data-k="ld" value="' + ld + '"></td>'
+      + '<td><input type="date" data-p="' + pid + '" data-k="nx" value="' + nx + '"></td>'
+      + '<td>' + mdw(r.U) + '</td><td>' + (r.gap || '—') + '</td>'
+      + '<td>' + (r.usable === null ? '<span class="muted">—</span>' : '<b>' + r.usable + '</b> 瓶（至 ' + mdw(r.E) + '）') + '</td>'
+      + '<td>' + r.need + ' 瓶</td>'
+      + '<td>' + (r.sug === null ? '<span class="muted">—</span>' : '<span class="badge b-g" style="font-size:15px">' + r.sug + ' 瓶</span>' + (r.usable < r.need ? '<br><span class="warn" style="font-size:11.5px">效期限制，不夠撐到下批</span>' : '')) + '</td>'
+      + '<td class="l" style="white-space:normal;min-width:220px">' + (warn.join('<br>') || '<span class="muted">—</span>') + '</td></tr>';
+  });
+  const tb = document.getElementById('tCalc'); tb.innerHTML = h;
+  tb.querySelectorAll('input').forEach(i => i.addEventListener('change', () => {
+    window._calcIn = window._calcIn || {}; (window._calcIn[i.dataset.p] ||= {})[i.dataset.k] = i.value; renderCalc();
+  }));
+  document.getElementById('calcNotes').innerHTML = '<b>怎麼看這張表</b><ul>'
+    + '<li>「下次下單日」預設為下單日＋30 天；你下次想訂的日子不同，就直接改。</li>'
+    + '<li>「建議訂購」不是越多越好：超過「效期內最多開得完」的瓶數，開了也來不及用，就是損耗。</li>'
+    + '<li>交期不穩只會讓「何時到貨」不確定，不會改變該訂幾瓶；交期越不穩，下單越要提早，並留 1 瓶緩衝。</li>'
+    + '<li>廠商實際出貨批號可能和效期表不同，到貨後用實際效期重填一次。</li></ul>';
+}
+
+// ── 即時資料計算（由進貨紀錄＋庫存異動＋訂單算出每個批號的訂貨與損耗）──
+const TZ8 = 8 * 3600 * 1000;
+const tsOf = (c) => c.tsRaw || (typeof c.ts === 'string' ? c.ts : (c.ts && c.ts.toDate ? c.ts.toDate().toISOString() : '')) || '';
+const dayOf = (c) => { const t = tsOf(c); return t ? new Date(new Date(t).getTime() + TZ8).toISOString().slice(0, 10) : ''; };
+const dDiff = (a, b) => Math.round((new Date(b + 'T00:00:00') - new Date(a + 'T00:00:00')) / 86400000);
+const normD = (s) => (s ? String(s).split('/').join('-') : null);
+const dlt = (c) => Number.isFinite(c.qtyDelta) ? c.qtyDelta : (Number.isFinite(c.qty) ? c.qty : 0);
+
+function computeData(jinAll, clAll, orderDocs, products, today) {
+  const tracked = products.filter(p => p.brand && p.gupanId && !p.hidden && !p.paused && p.bottleVol);
+  const names = {}, vol = {}, openLife = {}, calc = {}, lots = {}, stockLots = [];
+  const yapu = [];
+  tracked.forEach(p => {
+    names[p.id] = p.name; vol[p.id] = p.bottleVol; openLife[p.id] = p.openExpiryDays || 7;
+    if (p.vendor === '亞樸') yapu.push(p.id);
+  });
+  const jin = jinAll.filter(r => !r.isVoided);
+  const pendingFrom = [];
+  (orderDocs || []).forEach(doc => (doc.orders || []).forEach(o => {
+    if (doc.status === 'pending' && o.orderQty > 0 && (o.receivedQty === null || o.receivedQty === undefined)) pendingFrom.push({ item: o.orderId || o.itemId, orderedAt: normD(doc.date), qty: o.orderQty });
+  }));
+  const unopenedBy = {};
+  tracked.forEach(p => {
+    const pid = p.id;
+    const recs = jin.filter(r => r.productId === pid);
+    const cl = clAll.filter(c => c.productId === pid);
+    // 目前各批號未開封瓶數
+    const lm = {};
+    recs.forEach(r => { const L = (lm[r.lotNumber] ||= { lot: r.lotNumber, exp: r.expiryDate, n: 0 }); L.n += r.receivedQty || 0; });
+    cl.forEach(c => {
+      const L = lm[c.lotNumber]; if (!L) return;
+      if (c.action === 'beipan') L.n -= (c.bottlesOpened || 0);
+      else if (c.source === 'manual' && c.unit === '瓶' && ['discard', 'lend', 'use', 'adjust', 'return_new_lot'].includes(c.action)) L.n += dlt(c);
+    });
+    Object.values(lm).forEach(L => { unopenedBy[pid + '|' + L.lot] = Math.max(0, L.n); if (L.n > 0 && L.exp >= today) stockLots.push({ id: pid, lot: L.lot, unopened: L.n, remaining: 0, exp: L.exp, openExp: null }); });
+    // 開瓶間隔（近 90 天）
+    const from90 = new Date(new Date(today + 'T00:00:00').getTime() - 90 * 86400000).toISOString().slice(0, 10);
+    const opened90 = cl.filter(c => c.action === 'beipan' && dayOf(c) >= from90).reduce((s, c) => s + (c.bottlesOpened || 0), 0);
+    const iv = opened90 >= 3 ? +(90 / opened90).toFixed(2) : (p.openExpiryDays || 7);
+    stockLots.push({ id: pid, lot: '（已開封那瓶）', unopened: 0, remaining: p.bottleVol / 2, exp: today, openExp: null });
+    // 交期（有效資料的中位數）
+    const leads = recs.filter(r => r.orderedAt && r.receivedAt > normD(r.orderedAt)).map(r => dDiff(normD(r.orderedAt), r.receivedAt)).filter(x => x > 0).sort((a, b) => a - b);
+    const recent = leads.slice(-4);
+    const lead = recent.length ? Math.round(recent.slice().sort((a, b) => a - b)[recent.length >> 1]) : 20;
+    calc[pid] = { name: p.name + '（' + p.vendor + '）', iv, vol: p.bottleVol, life: p.openExpiryDays || 7, lead, leadMax: leads.length ? Math.max(...recent) : lead + 7, shelf: p.vendor === '弘優' ? 70 : undefined };
+    // 以批號＋到貨日＋訂單 為一次到貨
+    const byLot = {};
+    for (const r of recs) {
+      const dk = r.receivedAt + '|' + (r.orderId || '') + '|' + (r.orderedAt || '');
+      const lo = (byLot[r.lotNumber] ||= { lot: r.lotNumber, expiry: r.expiryDate, dels: {} });
+      const D = (lo.dels[dk] ||= { at: r.receivedAt, qty: 0, orderedQty: null, orderedAt: null, notes: [] });
+      D.qty += r.receivedQty || 0;
+      if (r.orderedAt && r.orderedQty) { D.orderedAt = normD(r.orderedAt); D.orderedQty = Math.max(D.orderedQty || 0, r.orderedQty); }
+      if (r.note && /超量|欠|歸還/.test(r.note)) D.notes.push(String(r.note).replace(/^超量原因：?/, '多收原因：'));
+    }
+    const rows = [];
+    for (const L of Object.values(byLot)) {
+      const dels = Object.values(L.dels).sort((a, b) => (a.at < b.at ? -1 : 1));
+      dels.forEach(D => Object.assign(D, { opened: 0, usedML: 0, days: new Set(), firstUse: null, lastUse: null, residualML: 0, unopenedDiscard: 0, discardDate: null, lent: 0, adj: 0, stockNow: 0, left: D.qty }));
+      const mine = cl.filter(c => c.lotNumber === L.lot);
+      const ev = mine.filter(c => c.action === 'beipan' || (c.action === 'discard' && c.source === 'beipan')).sort((a, b) => (tsOf(a) < tsOf(b) ? -1 : 1));
+      let cur = 0;
+      const takeFifo = () => { let i = dels.findIndex(D => D.left > 0); if (i < 0) i = dels.length - 1; dels[i].left--; return i; };
+      for (const e of ev) {
+        if (e.action === 'beipan') {
+          for (let k = 0; k < (e.bottlesOpened || 0); k++) { cur = takeFifo(); dels[cur].opened++; }
+          const D = dels[cur];
+          D.usedML += -dlt(e);
+          const dy = dayOf(e);
+          D.days.add(dy);
+          if (!D.firstUse || dy < D.firstUse) D.firstUse = dy;
+          if (!D.lastUse || dy > D.lastUse) D.lastUse = dy;
+        } else {
+          dels[cur].residualML += -dlt(e);
+          const dy = dayOf(e);
+          if (!dels[cur].lastUse || dy > dels[cur].lastUse) dels[cur].lastUse = dy;
+        }
+      }
+      const takeLast = (n) => { let rest = n, idx = dels.length - 1; const used = []; while (rest > 0 && idx >= 0) { const t = Math.min(rest, Math.max(dels[idx].left, 0)); if (t > 0) { dels[idx].left -= t; used.push([idx, t]); rest -= t; } idx--; } if (rest > 0) { dels[dels.length - 1].left -= rest; used.push([dels.length - 1, rest]); } return used; };
+      for (const c of mine.filter(c => c.action === 'discard' && c.source === 'manual').sort((a, b) => (tsOf(a) < tsOf(b) ? -1 : 1))) takeLast(-dlt(c)).forEach(([i, t]) => { dels[i].unopenedDiscard += t; dels[i].discardDate = dayOf(c); });
+      for (const c of mine.filter(c => (c.action === 'lend' || c.action === 'use') && c.source === 'manual')) takeLast(-dlt(c)).forEach(([i, t]) => { dels[i].lent += t; });
+      const adj = mine.filter(c => c.action === 'adjust' && c.source === 'manual' && c.unit === '瓶').reduce((s, c) => s + dlt(c), 0);
+      dels[dels.length - 1].adj += adj;
+      dels[dels.length - 1].stockNow = unopenedBy[pid + '|' + L.lot] ?? 0;
+      dels.forEach((D, i) => {
+        const row = { lot: L.lot, dIndex: i + 1, dCount: dels.length, expiry: L.expiry, vol: p.bottleVol, firstRecv: D.at, deliveries: [{ at: D.at, qty: D.qty }], received: D.qty,
+          orderedQty: D.orderedQty, orderedAt: D.orderedAt, leadDays: D.orderedAt ? dDiff(D.orderedAt, D.at) : null, notes: D.notes,
+          opened: D.opened, usedML: +D.usedML.toFixed(1), useDays: D.days.size, firstUse: D.firstUse, lastUse: D.lastUse, residualML: +D.residualML.toFixed(1),
+          unopenedDiscard: D.unopenedDiscard, discardDate: D.discardDate, lent: D.lent, adj: D.adj, stockNow: D.stockNow };
+        row.wasteEq = +(row.unopenedDiscard + row.residualML / row.vol).toFixed(2);
+        row.inProgress = L.expiry >= today;
+        row.wastePct = row.received ? Math.round(100 * row.wasteEq / row.received) : 0;
+        row.util = row.opened ? Math.round(100 * row.usedML / (row.opened * row.vol)) : null;
+        row.waitDays = row.firstUse ? dDiff(row.firstRecv, row.firstUse) : null;
+        row.shelfAtRecv = dDiff(row.firstRecv, L.expiry);
+        row.shelfAtFirstUse = row.firstUse ? dDiff(row.firstUse, L.expiry) : null;
+        row.recon = +(row.received + row.adj - row.opened - row.unopenedDiscard - row.lent - row.stockNow).toFixed(1);
+        rows.push(row);
+      });
+    }
+    rows.sort((a, b) => (a.firstRecv < b.firstRecv ? -1 : a.firstRecv > b.firstRecv ? 1 : a.lot < b.lot ? -1 : 1));
+    lots[pid] = rows;
+  });
+  return { today, names, vol, openLife, lots, pending: pendingFrom, stockLots, yapu, calc };
+}
+
+// ── 載入資料並啟動 ──
+async function loadTrack() {
+  const el = document.getElementById('trkStatus');
+  try {
+    await new Promise(res => { if (window.__fbDone) res(); else window.addEventListener('fb-ready', res, { once: true }); });
+    const now = new Date();
+    const today = new Date(now.getTime() + TZ8).toISOString().slice(0, 10);
+    const from = new Date(now.getTime() - 400 * 86400000).toISOString();
+    const [jin, cl, orders] = await Promise.all([
+      window._fb.getJinhuoRecords(),
+      window._fb.getKucunChangelogByRange(from, now.toISOString()),
+      window._fb.getOrders().catch(() => []),
+    ]);
+    DATA = computeData(jin || [], cl || [], orders || [], PRODUCTS, today);
+    CALC = DATA.calc;
+    if (!Object.keys(DATA.names).length) { el.textContent = '找不到可追蹤的培養液品項'; return; }
+    el.style.display = 'none';
+    boot();
+  } catch (e) { console.error(e); el.textContent = '載入失敗：' + (e && e.message ? e.message : e); }
+}
+
+loadTrack();
+
+</script>
+</body>
+</html>

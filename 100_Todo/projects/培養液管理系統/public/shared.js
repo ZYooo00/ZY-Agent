@@ -1,9 +1,16 @@
 // shared.js — 品項主檔、共用函數
 // 所有 HTML 頁面引用此檔，禁止在各頁面重複定義
 
-const APP_VERSION = '26.12.04d'; // 格式：YY.MM.DD
+const APP_VERSION = '26.12.04e'; // 格式：YY.MM.DD
 
 const CHANGELOG = [
+  {
+    version: '26.12.04e',
+    date: '2026-12-04',
+    changes: [
+      '【新增】側邊欄「培養液追蹤」：追蹤 Gx-IVF、GxTL、EmbryoGlue、H5GT 的批號訂貨與損耗、交期、下次下單日，並可試算每次該訂幾瓶（測試中）',
+    ]
+  },
   {
     version: '26.12.04d',
     date: '2026-12-04',
