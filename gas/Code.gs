@@ -856,7 +856,7 @@ function forceAlert() {
 }
 
 // ════════════════════════════════════════════════════════════════════
-// 備盤未送出提醒（每天 21:00 Asia/Taipei 檢查，收件人動態讀取後臺人員名單的 gmail 欄位）
+// 備盤未送出提醒（每天 16:45、18:45、20:45 Asia/Taipei 檢查，已通過則當天不再檢查，收件人動態讀取後臺人員名單的 gmail 欄位）
 // ════════════════════════════════════════════════════════════════════
 
 // 讀 staff_config，篩選 active 且已在後臺（人員名單管理）填寫 gmail 的人員
@@ -867,9 +867,42 @@ function getStaffEmails() {
     .map(function(s) { return s.gmail; });
 }
 
-function checkBeipanSubmitted() {
+// 自動修復觸發器：程式用 clasp push 更新後，排程不會跟著換，必須有人手動執行 createBeipanCheckTrigger()，
+// 2026-12-03 就發生過「新程式已上線，但舊的每天 21:00 觸發器沒被換掉，16:45、18:45 根本沒跑」。
+// 這裡每次被觸發時先數一下 checkBeipanSubmitted 的觸發器是不是 3 個（16、18、20 點各一個），
+// 不是就自己重建。Apps Script 讀不到單一觸發器的小時，只能用「數量」判斷；
+// 舊版只有 1 個，數量不符會被修復。失敗不能影響後面的檢查與發信，所以獨立 try/catch。
+function ensureBeipanTriggers() {
+  try {
+    var n = ScriptApp.getProjectTriggers().filter(function(t) {
+      return t.getHandlerFunction() === 'checkBeipanSubmitted';
+    }).length;
+    if (n !== 3) {
+      Logger.log('[自動修復] 偵測到 checkBeipanSubmitted 觸發器有 ' + n + ' 個（應為 3 個），重新建立 16:45、18:45、20:45');
+      createBeipanCheckTrigger();
+      PropertiesService.getScriptProperties().setProperty('beipanTriggerHealedAt', new Date().toISOString());
+    }
+  } catch (e) {
+    Logger.log('[自動修復] 檢查觸發器失敗：' + e.message);
+  }
+}
+
+// force=true 時忽略「今日已通過」旗標（手動測試用）
+function checkBeipanSubmitted(force) {
+  // 手動測試（force=true）不動觸發器；正式觸發時先確認排程正確
+  if (force !== true) ensureBeipanTriggers();
+
   var tz       = 'Asia/Taipei';
-  var todayStr = Utilities.formatDate(new Date(), tz, 'yyyy-MM-dd');
+  var now      = new Date();
+  var todayStr = Utilities.formatDate(now, tz, 'yyyy-MM-dd');
+  var timeStr  = Utilities.formatDate(now, tz, 'HH:mm');
+  var props    = PropertiesService.getScriptProperties();
+
+  // 前面時段已確認備盤送出 → 後面時段直接略過，不查 Firestore、不發信
+  if (force !== true && props.getProperty('beipanCheckPassedDate') === todayStr) {
+    Logger.log('[' + todayStr + ' ' + timeStr + '] 今日備盤已於先前檢查通過，略過');
+    return;
+  }
 
   try {
     // Fix C：用精確查詢（不透過 getLatestBeipan() 的跳過空快照邏輯），才能分辨
@@ -879,6 +912,7 @@ function checkBeipanSubmitted() {
     var submittedToday = !!(todayBeipan && !hasEmptyBatches);
 
     if (submittedToday) {
+      props.setProperty('beipanCheckPassedDate', todayStr);
       Logger.log('[' + todayStr + '] 今日備盤已送出（' + (todayBeipan.operator || '未記錄操作者') + '），不發提醒信');
       return;
     }
@@ -891,14 +925,15 @@ function checkBeipanSubmitted() {
 
     var subject, warningLine;
     if (hasEmptyBatches) {
-      subject = '【培養液系統】今日（' + todayStr.replace(/-/g, '/') + '）備盤紀錄異常空白提醒';
+      subject = '【培養液系統】今日（' + todayStr.replace(/-/g, '/') + '）備盤紀錄異常空白提醒（' + timeStr + ' 檢查）';
       warningLine = '⚠️ 偵測到今日有一筆備盤紀錄，但內容異常空白，系統已判定為尚未有效送出，請盡速前往系統重新確認並送出正確的備盤資料。';
     } else {
-      subject = '【培養液系統】今日（' + todayStr.replace(/-/g, '/') + '）備盤尚未送出提醒';
-      warningLine = '⚠️ 晚上 9 點檢查：今日備盤尚未送出';
+      subject = '【培養液系統】今日（' + todayStr.replace(/-/g, '/') + '）備盤尚未送出提醒（' + timeStr + ' 檢查）';
+      warningLine = '⚠️ ' + timeStr + ' 檢查：今日備盤尚未送出';
     }
     var htmlBody = '<div style="font-family:Arial,Helvetica,sans-serif;max-width:600px;margin:0 auto;padding:20px 16px;color:#1a1a1a;font-size:15px;line-height:1.6;">'
       + '<p style="margin:0 0 12px;font-size:16px;font-weight:700;color:#c0392b;">' + warningLine + '</p>'
+      + '<p style="margin:0 0 12px;font-size:13px;color:#777;">本次檢查時間：' + todayStr.replace(/-/g, '/') + ' ' + timeStr + '（每日 16:45、18:45、20:45 各檢查一次，備盤送出後即停止提醒）</p>'
       + '<p style="margin:0 0 16px;">因為備盤送出與庫存扣除連動，若確實已經備盤完成，請盡快到系統送出，避免影響明日庫存判斷。</p>'
       + '<p style="margin:0;"><a href="https://stork11-embryo-lab.web.app/beipan.html" style="color:#1a6496;">前往備盤頁面 →</a></p>'
       + '<div style="margin-top:24px;padding-top:12px;border-top:1px solid #e0e0e0;font-size:13px;color:#777;">此信件由系統自動發送，請勿直接回覆</div>'
@@ -916,34 +951,40 @@ function checkBeipanSubmitted() {
 function testSendToGordon() {
   var tz       = 'Asia/Taipei';
   var todayStr = Utilities.formatDate(new Date(), tz, 'yyyy-MM-dd');
-  var subject  = '【培養液系統】今日（' + todayStr.replace(/-/g, '/') + '）備盤尚未送出提醒';
+  var timeStr  = Utilities.formatDate(new Date(), tz, 'HH:mm');
+  var subject  = '【培養液系統】今日（' + todayStr.replace(/-/g, '/') + '）備盤尚未送出提醒（' + timeStr + ' 檢查）';
   var htmlBody = '<div style="font-family:Arial,Helvetica,sans-serif;max-width:600px;margin:0 auto;padding:20px 16px;color:#1a1a1a;font-size:15px;line-height:1.6;">'
-    + '<p style="margin:0 0 12px;font-size:16px;font-weight:700;color:#c0392b;">⚠️ 晚上 9 點檢查：今日備盤尚未送出</p>'
+    + '<p style="margin:0 0 12px;font-size:16px;font-weight:700;color:#c0392b;">⚠️ ' + timeStr + ' 檢查：今日備盤尚未送出</p>'
+    + '<p style="margin:0 0 12px;font-size:13px;color:#777;">本次檢查時間：' + todayStr.replace(/-/g, '/') + ' ' + timeStr + '（每日 16:45、18:45、20:45 各檢查一次，備盤送出後即停止提醒）</p>'
     + '<p style="margin:0 0 16px;">因為備盤送出與庫存扣除連動，若確實已經備盤完成，請盡快到系統送出，避免影響明日庫存判斷。</p>'
     + '<p style="margin:0;"><a href="https://stork11-embryo-lab.web.app/beipan.html" style="color:#1a6496;">前往備盤頁面 →</a></p>'
-    + '<div style="margin-top:24px;padding-top:12px;border-top:1px solid #e0e0e0;font-size:13px;color:#777;">此信件由系統自動發送，請勿直接回覆（測試信，實際觸發條件為每日 21:00 檢查備盤是否送出）</div>'
+    + '<div style="margin-top:24px;padding-top:12px;border-top:1px solid #e0e0e0;font-size:13px;color:#777;">此信件由系統自動發送，請勿直接回覆（測試信，實際觸發條件為每日 16:45、18:45、20:45 檢查備盤是否送出）</div>'
     + '</div>';
   GmailApp.sendEmail('gordon08250209@gmail.com', subject, '', { htmlBody: htmlBody, name: 'Stork11 培養液系統' });
   Logger.log('測試信已寄給 gordon08250209@gmail.com');
 }
 
-// 一次性設定：建立每天 21:00 Asia/Taipei 執行 checkBeipanSubmitted 的時間觸發器
+// 一次性設定：建立每天 16:45、18:45、20:45 (Asia/Taipei) 執行 checkBeipanSubmitted 的時間觸發器
+// 注意：nearMinute(45) 是「45 分前後約 15 分鐘內」，實際執行時間會浮動（信件內顯示的是實際檢查時間）
 // 在 Apps Script 編輯器裡手動執行這個函式一次即可（重複執行會先清掉舊的同名觸發器，不會建立重複）
 function createBeipanCheckTrigger() {
   ScriptApp.getProjectTriggers().forEach(function(t) {
     if (t.getHandlerFunction() === 'checkBeipanSubmitted') ScriptApp.deleteTrigger(t);
   });
-  ScriptApp.newTrigger('checkBeipanSubmitted')
-    .timeBased()
-    .everyDays(1)
-    .atHour(21)
-    .create();
-  Logger.log('已建立每日 21:00 (Asia/Taipei) 觸發器，執行 checkBeipanSubmitted');
+  [16, 18, 20].forEach(function(hour) {
+    ScriptApp.newTrigger('checkBeipanSubmitted')
+      .timeBased()
+      .everyDays(1)
+      .atHour(hour)
+      .nearMinute(45)
+      .create();
+  });
+  Logger.log('已建立每日 16:45、18:45、20:45 (Asia/Taipei) 觸發器，執行 checkBeipanSubmitted');
 }
 
-// 手動測試（忽略時間，立即檢查一次今天的狀態並視情況發信）
+// 手動測試（忽略時間與「今日已通過」旗標，立即檢查一次今天的狀態並視情況發信）
 function testCheckBeipanSubmitted() {
-  checkBeipanSubmitted();
+  checkBeipanSubmitted(true);
 }
 
 // 測試待報廢通報邏輯（不發信，只印 Log）
