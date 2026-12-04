@@ -1,9 +1,16 @@
 // shared.js — 品項主檔、共用函數
 // 所有 HTML 頁面引用此檔，禁止在各頁面重複定義
 
-const APP_VERSION = '26.12.04c'; // 格式：YY.MM.DD
+const APP_VERSION = '26.12.04d'; // 格式：YY.MM.DD
 
 const CHANGELOG = [
+  {
+    version: '26.12.04d',
+    date: '2026-12-04',
+    changes: [
+      '【修正】進貨：連續掃入同一品項不同批號時（例如 102），不會再被誤判成「已在暫存區」而擋住，可以順利入庫',
+    ],
+  },
   {
     version: '26.12.04c',
     date: '2026-12-04',
