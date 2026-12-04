@@ -13,7 +13,7 @@ import {
   getFirestore, collection, doc,
   setDoc, getDoc, getDocs, updateDoc, deleteDoc,
   query, orderBy, limit, where,
-  serverTimestamp, Timestamp, arrayUnion, onSnapshot
+  serverTimestamp, Timestamp, arrayUnion, onSnapshot, runTransaction
 } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
 import {
   getAuth, signInAnonymously, signOut, onAuthStateChanged,
@@ -520,17 +520,42 @@ export function subscribeBeipanLock(dateStr, callback) {
 // 讀取優先讀 Firestore，讀不到才退回 localStorage。刻意不做即時訂閱——
 // 備盤本來就靠 beipan_lock 擋成一次只有一人能編輯，不是多人同時共編，
 // 不需要處理即時合併衝突的複雜度。
-export async function saveBeipanDraft(dateStr, payload) {
+// opts（選填，備盤頁自動存檔會帶）：
+//   owner        目前持有編輯鎖的人；鎖已被別人接手時拒絕寫入（error.code = 'lock-lost'）
+//   baseSavedAt  這個畫面載入／上次成功存檔時的雲端草稿 savedAt；雲端已有更新版本時拒絕覆蓋（error.code = 'draft-conflict'）
+// 兩項檢查都在同一個 Firestore Transaction 裡，舊畫面（沒重新整理的頁面）也一樣擋得住。
+// 不帶 opts 時維持原本的直接覆蓋（例如送出後清空草稿）。
+// 回傳這次寫入的 savedAt，呼叫方存起來當下一次的 baseSavedAt。
+export async function saveBeipanDraft(dateStr, payload, opts = {}) {
   try {
     localStorage.setItem("beipan-draft-" + dateStr, JSON.stringify(payload));
   } catch(e) {}
+  const savedAt = new Date().toISOString();
   if (isFirestoreAvailable()) {
+    const draftRef = doc(_db, COLLECTIONS.beipan_drafts, dateStr);
     // 不 catch：讓 Firestore 錯誤傳回給呼叫方，才能顯示正確的 UI 反饋
-    await setDoc(doc(_db, COLLECTIONS.beipan_drafts, dateStr), {
-      ...payload,
-      savedAt: new Date().toISOString(),
-    });
+    if (opts.owner !== undefined || opts.baseSavedAt !== undefined) {
+      const lockRef = doc(_db, COLLECTIONS.beipan_lock, dateStr);
+      await runTransaction(_db, async (tx) => {
+        const [draftSnap, lockSnap] = await Promise.all([tx.get(draftRef), tx.get(lockRef)]);
+        if (opts.owner && lockSnap.exists() && lockSnap.data().lockedBy !== opts.owner) {
+          const err = new Error('編輯權已被 ' + lockSnap.data().lockedBy + ' 接手');
+          err.code = 'lock-lost'; err.lockedBy = lockSnap.data().lockedBy;
+          throw err;
+        }
+        const cloudSavedAt = draftSnap.exists() ? (draftSnap.data().savedAt || '') : '';
+        if (opts.baseSavedAt !== undefined && cloudSavedAt > (opts.baseSavedAt || '')) {
+          const err = new Error('雲端草稿已有更新版本');
+          err.code = 'draft-conflict';
+          throw err;
+        }
+        tx.set(draftRef, { ...payload, savedAt });
+      });
+    } else {
+      await setDoc(draftRef, { ...payload, savedAt });
+    }
   }
+  return savedAt;
 }
 
 export async function getBeipanDraft(dateStr) {
