@@ -886,6 +886,12 @@ function getAlertRecipients() {
   return out;
 }
 
+// 測試用：只把「現在實際會收到提醒信的人」印到執行紀錄，不寄任何信
+function testRecipients() {
+  var r = getAlertRecipients();
+  Logger.log('收件人共 ' + r.length + ' 位：\n' + r.join('\n'));
+}
+
 // 自動修復觸發器：程式用 clasp push 更新後，排程不會跟著換，必須有人手動執行 createBeipanCheckTrigger()。
 // 台北版 2026-12-03 發生過「新程式已上線，但舊的每天 21:00 觸發器沒被換掉，16:45、18:45 根本沒跑」。
 // 這裡每次被觸發時先數一下 checkBeipanSubmitted 的觸發器是不是 3 個（16、18、20 點各一個），
