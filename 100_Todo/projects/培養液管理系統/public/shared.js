@@ -1,9 +1,16 @@
 // shared.js — 品項主檔、共用函數
 // 所有 HTML 頁面引用此檔，禁止在各頁面重複定義
 
-const APP_VERSION = '26.12.04c'; // 格式：YY.MM.DD
+const APP_VERSION = '26.12.04d'; // 格式：YY.MM.DD
 
 const CHANGELOG = [
+  {
+    version: '26.12.04d',
+    date: '2026-12-04',
+    changes: [
+      '【新增】亞樸品項（Gx-IVF、GxTL、EmbryoGlue）顯示原廠貨號 REF，訂貨通知文字會一併帶出 REF，庫存頁與後台品項也可以用 REF 搜尋',
+    ]
+  },
   {
     version: '26.12.04c',
     date: '2026-12-04',
@@ -281,11 +288,14 @@ const STAFF_LIST = [
   'Wilson','Corrine','Xuan','Yvette',
 ];
 
+// 原廠貨號 REF（亞樸 Vitrolife）：訂貨通知會帶出，並可用來搜尋。後台品項詳細可覆寫
+const PRODUCT_REF_DEFAULTS = { givf: '10171', gxtl: '10172', glue: '10085' };
+
 const PRODUCTS = [
   // ── 培養液（8 項）──
-  { id:'givf',     name:'Gx-IVF',               vendor:'亞樸', unit:'瓶', group:'培養液', gtin:'07350025910604', brand:'Vitrolife',  gupanId:'m-givf',   target:2, reorderQty:10,  bottleVol:60,   openExpiryDays:7,    needQC:false, location:'培養箱', orderNote:null, sortOrder:1 },
-  { id:'gxtl',     name:'GxTL',                vendor:'亞樸', unit:'瓶', group:'培養液', gtin:'07350025910611', brand:'Vitrolife',  gupanId:'m-gxtl',   target:2, reorderQty:8,   bottleVol:30,   openExpiryDays:7,    needQC:false, location:'培養箱', orderNote:null, sortOrder:2 },
-  { id:'glue',     name:'EmbryoGlue',           vendor:'亞樸', unit:'瓶', group:'培養液', gtin:'07350025910048', brand:'Vitrolife',  gupanId:'m-glue',   target:2, reorderQty:10,   bottleVol:10,   openExpiryDays:14,   needQC:false, location:'培養箱', orderNote:null, sortOrder:3 },
+  { id:'givf', ref:PRODUCT_REF_DEFAULTS.givf,     name:'Gx-IVF',               vendor:'亞樸', unit:'瓶', group:'培養液', gtin:'07350025910604', brand:'Vitrolife',  gupanId:'m-givf',   target:2, reorderQty:10,  bottleVol:60,   openExpiryDays:7,    needQC:false, location:'培養箱', orderNote:null, sortOrder:1 },
+  { id:'gxtl', ref:PRODUCT_REF_DEFAULTS.gxtl,     name:'GxTL',                vendor:'亞樸', unit:'瓶', group:'培養液', gtin:'07350025910611', brand:'Vitrolife',  gupanId:'m-gxtl',   target:2, reorderQty:8,   bottleVol:30,   openExpiryDays:7,    needQC:false, location:'培養箱', orderNote:null, sortOrder:2 },
+  { id:'glue', ref:PRODUCT_REF_DEFAULTS.glue,     name:'EmbryoGlue',           vendor:'亞樸', unit:'瓶', group:'培養液', gtin:'07350025910048', brand:'Vitrolife',  gupanId:'m-glue',   target:2, reorderQty:10,   bottleVol:10,   openExpiryDays:14,   needQC:false, location:'培養箱', orderNote:null, sortOrder:3 },
   { id:'h5gt',     name:'H5GT',                vendor:'弘優', unit:'瓶', group:'培養液', gtin:'00888937029147', brand:'LifeGlobal',    gupanId:'m-h5gt',   target:2, reorderQty:8,   bottleVol:30,   openExpiryDays:7,    needQC:false, location:'培養箱', orderNote:null, sortOrder:1 },
   { id:'aoa-ci',   name:'AOA 弘優 CI',         vendor:'弘優', unit:'瓶', group:'培養液', gtin:'04582231465118', brand:null,         gupanId:'m-aoa-ci', target:1, reorderQty:3,   bottleVol:10,   openExpiryDays:14,   needQC:false, location:'培養箱', orderNote:null, sortOrder:9 },
   { id:'aoa-508',  name:'AOA 明美 GM508',      vendor:'明美', unit:'罐', group:'培養液', gtin:'04260173184043', brand:null,         gupanId:'f-508',    target:2, reorderQty:4,   bottleVol:1, openExpiryDays:7,    needQC:false, location:'冰箱',   orderNote:null, expiryWarnDays:30, sortOrder:10 },
@@ -363,6 +373,7 @@ function resolveProductsFromConfig(rows) {
     .map(r => ({
       id: r.id, name: r.name, vendor: r.vendor, unit: r.unit, group: r.group,
       gtin: r.gtin ?? null, brand: r.brand ?? null, gupanId: r.gupanId ?? null,
+      ref: r.ref || PRODUCT_REF_DEFAULTS[r.id] || null,
       target: r.target ?? null, reorderQty: r.reorderQty ?? null, bottleVol: r.bottleVol ?? null,
       openExpiryDays: r.expiry ?? null, needQC: !!r.needQC,
       location: r.location ?? null, orderNote: r.orderNote ?? null,

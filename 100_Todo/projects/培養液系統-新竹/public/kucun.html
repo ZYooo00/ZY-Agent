@@ -685,7 +685,7 @@
 <div id="toast"></div>
 
 <script src="https://unpkg.com/html5-qrcode@2.3.8/html5-qrcode.min.js"></script>
-<script src="shared.js?v=28"></script>
+<script src="shared.js?v=29"></script>
 <script>
 const STATUS_ORDER = { crit:0, warn:1, ok:2, none:3 };
 
@@ -957,7 +957,7 @@ function renderInventoryTable(data) {
   let products = allProducts;
   if (searchQuery) {
     const q = searchQuery.toLowerCase();
-    products = products.filter(p => p.name.toLowerCase().includes(q) || p.vendor.toLowerCase().includes(q));
+    products = products.filter(p => p.name.toLowerCase().includes(q) || p.vendor.toLowerCase().includes(q) || (p.ref || '').toLowerCase().includes(q));
   }
   if (kpiFilter === 'shortage') {
     products = products.filter(p => {

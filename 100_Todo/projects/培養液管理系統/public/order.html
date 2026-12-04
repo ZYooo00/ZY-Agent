@@ -327,7 +327,7 @@
     </main>
   </div>
 
-  <script src="shared.js?v=27"></script>
+  <script src="shared.js?v=28"></script>
   <script>
   // ═══════════════════════════════════════════════════════════════
   // MEDIUM_CONFIG — 培養液批次訂購（LifeGlobal / Vitrolife）
@@ -366,6 +366,8 @@
         itemId:     p.gupanId,
         orderId:    p.gupanId,
         name:       p.name,
+        ref:        p.ref || '',
+       
         unit:       p.unit,
         target:     p.target    || 0,
         reorderQty: p.reorderQty,
@@ -768,7 +770,7 @@
     }
 
     return `<tr class="${rowClass}">
-      <td class="font-medium text-slate-800">${item.name}</td>
+      <td class="font-medium text-slate-800">${item.name}${item.ref ? `<div class="text-xs font-normal text-slate-400">REF.${item.ref}</div>` : ''}</td>
       <td>${safetyHtml}</td>
       <td>${usageHtml}</td>
       <td>${actualHtml}</td>
@@ -1189,7 +1191,10 @@
     text += `【訂貨通知】送子鳥${CLINIC_NAME}\n\n`;
     if (contact) text += `${contact} 您好\n`;
     text += `本次想訂購\n\n`;
-    orders.forEach(o => { text += `${cleanName(o.name, o.vendor)} × ${o.orderQty} ${o.unit}\n`; });
+    orders.forEach(o => {
+      const ref = (GUPAN_MAP[o.itemId] && GUPAN_MAP[o.itemId].ref) || '';
+      text += `${cleanName(o.name, o.vendor)}${ref ? `(REF.${ref})` : ''} × ${o.orderQty} ${o.unit}\n`;
+    });
     text += `\n再請確認收到，感謝 🙏`;
     return text;
   }
