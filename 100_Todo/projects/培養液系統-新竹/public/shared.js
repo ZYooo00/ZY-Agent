@@ -1,9 +1,16 @@
 // shared.js — 品項主檔、共用函數
 // 所有 HTML 頁面引用此檔，禁止在各頁面重複定義
 
-const APP_VERSION = '26.12.04'; // 格式：YY.MM.DD
+const APP_VERSION = '26.12.04b'; // 格式：YY.MM.DD
 
 const CHANGELOG = [
+  {
+    version: '26.12.04b',
+    date: '2026-12-04',
+    changes: [
+      '【修正】庫存：手動登記（使用、借出、校正等）按下「確認記錄」後，按鈕會變灰並顯示「處理中」，不會再因為連按兩次而重複記錄兩筆',
+    ],
+  },
   {
     version: '26.12.04',
     date: '2026-12-04',
