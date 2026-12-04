@@ -685,7 +685,7 @@
 <div id="toast"></div>
 
 <script src="https://unpkg.com/html5-qrcode@2.3.8/html5-qrcode.min.js"></script>
-<script src="shared.js?v=25"></script>
+<script src="shared.js?v=26"></script>
 <script>
 const STATUS_ORDER = { crit:0, warn:1, ok:2, none:3 };
 
@@ -2105,7 +2105,24 @@ function applyReasonPreset(v) {
   if (el && !el.value) el.value = v;
 }
 
+// 防連點：送出期間再按「確認記錄」會被擋掉，避免同一個動作寫兩筆
+// （2026-10-14 Glue 借出連點，06:12:42 與 06:12:44 重複登記，帳面少 1 瓶的案例）
+let _logSubmitting = false;
 async function submitLog() {
+  if (_logSubmitting) return;
+  _logSubmitting = true;
+  const btn = document.querySelector('#log-modal button[onclick="submitLog()"]');
+  const btnText = btn?.textContent;
+  if (btn) { btn.disabled = true; btn.textContent = '處理中…'; btn.classList.add('opacity-60', 'cursor-not-allowed'); }
+  try {
+    await _submitLogImpl();
+  } finally {
+    _logSubmitting = false;
+    if (btn) { btn.disabled = false; btn.textContent = btnText; btn.classList.remove('opacity-60', 'cursor-not-allowed'); }
+  }
+}
+
+async function _submitLogImpl() {
   const productId = document.getElementById('log-product').value;
   const lot       = document.getElementById('log-lot').value.trim();
   const qty       = parseFloat(document.getElementById('log-qty').value);
