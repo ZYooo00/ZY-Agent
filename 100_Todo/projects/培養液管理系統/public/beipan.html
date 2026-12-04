@@ -3589,7 +3589,8 @@ document.addEventListener('visibilitychange', function() {
 // 草稿還原已改成未開封吃最新庫存，所以按「重新整理」數字一定會更新，已填內容也會保留。
 let _stockWatchLast = 0;
 async function checkStockStale() {
-  if (window._beipanLocked || document.getElementById('stock-stale-banner')) return;
+  // 已有「被接手／草稿過期」橫幅時不再疊第二條（它同樣會引導重新整理）
+  if (window._beipanLocked || document.getElementById('stock-stale-banner') || document.getElementById('draft-blocked-banner')) return;
   const now = Date.now();
   if (now - _stockWatchLast < 60000) return;   // 60 秒內不重複查，避免頻繁讀資料庫
   _stockWatchLast = now;
