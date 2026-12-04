@@ -1665,9 +1665,9 @@ function selectDisambiguated(productId) {
   const product = PRODUCTS.find(p => p.id === productId);
   document.getElementById('scan-status').innerHTML = '<p class="text-white/60 text-sm">對準包裝上的 QR Code 或條碼</p>';
   scanResult = { raw: rawText, parsed, matchedProduct: product };
-  // 防重複（以 productId 比對）
-  if (sessionTray.some(i => i.productId === productId)) {
-    showToast('⚠ 此品項已在暫存區，請至抽屜修改數量', 'warn');
+  // 防重複（以整條條碼文字比對；同品項不同批號的條碼文字不同，可連續入庫）
+  if (sessionTray.some(i => i.rawScanText === rawText)) {
+    showToast('⚠ 此條碼已在暫存區，請至抽屜修改數量', 'warn');
     setTimeout(() => { try { if (html5QrCode) html5QrCode.resume(); } catch {} scanResult = null; }, 1500);
     return;
   }
