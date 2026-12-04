@@ -3330,12 +3330,12 @@ async function loadGupanData() {
       const banner = document.getElementById('gupan-import-banner');
       banner?.parentNode?.insertBefore(noteBlock, banner);
     }
-    noteBlock.className = 'mb-3 px-5 py-3.5 rounded-xl border-2 border-violet-400 bg-violet-50 flex items-start gap-3';
+    noteBlock.className = 'mb-3 px-5 py-3.5 rounded-xl border-2 border-primary-light bg-primary-xlight flex items-start gap-3';
     noteBlock.innerHTML = `
       <span style="font-size:20px;line-height:1.3;flex-shrink:0">📌</span>
       <div>
-        <div class="text-xs font-bold text-violet-500 uppercase tracking-wider mb-1">備盤備註</div>
-        <div class="text-base font-bold text-violet-900" style="white-space:pre-wrap">${data.note.replace(/</g,'&lt;')}</div>
+        <div class="text-xs font-bold text-primary-dark uppercase tracking-wider mb-1">備盤備註</div>
+        <div class="text-base font-bold text-primary-dark" style="white-space:pre-wrap">${data.note.replace(/</g,'&lt;')}</div>
       </div>`;
   }
 }
