@@ -1,9 +1,18 @@
 // shared.js — 品項主檔、共用函數
 // 所有 HTML 頁面引用此檔，禁止在各頁面重複定義
 
-const APP_VERSION = '26.12.04f'; // 格式：YY.MM.DD
+const APP_VERSION = '26.12.08'; // 格式：YY.MM.DD
 
 const CHANGELOG = [
+  {
+    version: '26.12.08',
+    date: '2026-12-08',
+    changes: [
+      '【調整】待報廢與批號剩餘量改用「先入先出」推算：現有庫存從效期最晚的批號往回分配，早已用完的舊批號不再跳報廢',
+      '【修正】每日通報信不再把「盤點之前」的手動校正重複扣除（曾造成庫存誤顯示 0）',
+      '【新增】後台「人員名單」多了「收庫存警報」勾選，只有勾選的人會收到每日庫存／報廢通報；備盤未送出提醒仍寄給全員',
+    ]
+  },
   {
     version: '26.12.04f',
     date: '2026-12-04',
@@ -390,6 +399,7 @@ function resolveProductsFromConfig(rows) {
       paused: !!r.paused, expiryWarnDays: r.expiryWarnDays ?? undefined,
       pandianGroup: r.pandianGroup ?? null, sortOrder: r.sortOrder ?? null,
       noForecast: !!r.noForecast,
+      poolInto: r.poolInto || null,
     }));
 
   PRODUCTS.length = 0;
@@ -623,8 +633,44 @@ let CLINIC_NAME = '新竹胚胎室';
 const DEFAULT_OIL_FORMULA   = { szuDenom:3, szuCoef:7, spCoef:5, bxCoef:5, stdCoef:10, baseAddCans:1, perCanDivisor:50 };
 const DEFAULT_HEPES_FORMULA = { lt5Coef:0.5, s69Coef:1, ge10Coef:2, ljkCoef:1, baseAdd:1, minCans:8 };
 
+// 批號可分配上限：進貨量扣掉報廢／使用／借出（加回歸還）。
+// 盤點校正（adjust）只是修總數，不扣批號；但批號過期後做的扣除視為已處理掉。
+function calcLotCapacity(lot, productId, changelog) {
+  const expiry = (lot.expiry || '').replace(/\//g, '-');
+  const delta = (changelog || []).reduce((s, log) => {
+    if (log.productId !== productId || log.lotNumber !== lot.lot || log.source !== 'manual') return s;
+    const q = log.qtyDelta ?? log.qty ?? 0;
+    if (['use','discard','lend','return'].includes(log.action)) return s + q;
+    const t = log.tsRaw || (typeof log.ts === 'string' ? log.ts : '') || '';
+    if (log.action === 'adjust' && q < 0 && expiry && t.slice(0, 10) > expiry) return s + q;
+    return s;
+  }, 0);
+  return Math.max(0, lot.qty + delta);
+}
+
+// 先入先出：目前總庫存從效期最晚（同效期看到貨日最新）的批號往回分配，分不到的視為已用完。
+// fixedLots（備盤中選用的批號）以備盤紀錄為準，先從總庫存扣掉。
+function allocateLotsFifo(lots, stockNum, fixedLots) {
+  if (stockNum === null || stockNum === undefined) return;
+  let remain = stockNum - lots.filter(l => fixedLots.has(l.lot)).reduce((s, l) => s + l.qty, 0);
+  lots.filter(l => !fixedLots.has(l.lot))
+    .sort((a, b) => (b.expiry || '').localeCompare(a.expiry || '') || (b.received || '').localeCompare(a.received || ''))
+    .forEach(l => {
+      l.qty = Math.max(0, Math.min(l.qty, remain));
+      remain -= l.qty;
+    });
+}
+
 function calcProductInfo(product, data) {
-  const { jinhuo, pandian, beipan, order, changelog } = data;
+  const { pandian, beipan, order } = data;
+  let { jinhuo, changelog } = data;
+  // 併入計算：poolInto 指向主品項（例如 102 明美併在 102 磊柏一起盤），紀錄視為主品項的
+  const pooled = new Set(PRODUCTS.filter(p => p.poolInto === product.id).map(p => p.id));
+  if (pooled.size) {
+    const remap = r => pooled.has(r.productId) ? { ...r, productId: product.id } : r;
+    jinhuo    = (jinhuo || []).map(remap);
+    changelog = (changelog || []).map(remap);
+  }
   const th = beipan?.threshold || {};
   const orangeDays = product.expiryWarnDays ?? GLOBAL_SETTINGS.orangeDays ?? (th.orange_days ?? 3);
   const redDays    = GLOBAL_SETTINGS.redDays ?? (th.red_days ?? 1);
@@ -760,6 +806,14 @@ function calcProductInfo(product, data) {
     }
   }
 
+  // 併入他項計算的品項：自己不算庫存與批號，只保留待收貨
+  if (product.poolInto) {
+    const main = PRODUCTS.find(p => p.id === product.poolInto);
+    return { pooledInto: product.poolInto, stockDisplay: `併入 ${main?.name || product.poolInto} 計算`,
+             stockSource: null, stockNum: null, pending, lots: [], status: 'none', stockStatus: 'none',
+             expiryStatus: 'none', target: null, orangeDays, redDays };
+  }
+
   // ── Active lots (from jinhuo, group by lot#) ──
   const lotMap = {};
   jinhuo
@@ -769,24 +823,17 @@ function calcProductInfo(product, data) {
       const k = r.lotNumber;
       if (!lotMap[k]) lotMap[k] = { lot:k, expiry:r.expiryDate||'', qty:0 };
       lotMap[k].qty += r.receivedQty||0;
+      lotMap[k].received = r.receivedAt || '';
     });
   const lots = Object.values(lotMap).sort((a,b) => a.expiry.localeCompare(b.expiry));
 
-  // ── A1：對非備盤批號逐批套用 manual changelog 扣減 ──
+  // ── A1：非備盤批號先算出可分配上限 ──
   const beipanSelectedLots = new Set(
     beipanBatches.map(bb => bb.selectedLot).filter(Boolean)
   );
   lots.forEach(lot => {
     if (beipanSelectedLots.has(lot.lot)) return; // 備盤批號由下方 beipan block 處理
-    const netDelta = (changelog || [])
-      .filter(log => {
-        return log.productId === product.id
-            && log.lotNumber === lot.lot
-            && log.source === 'manual'
-            && ['use','discard','lend','return','adjust'].includes(log.action);
-      })
-      .reduce((s, log) => s + (log.qtyDelta ?? log.qty ?? 0), 0);
-    lot.qty = Math.max(0, lot.qty + netDelta);
+    lot.qty = calcLotCapacity(lot, product.id, changelog);
   });
 
   // ── 修正備盤批號的庫存數（永遠依最新一筆備盤快照校正，跟「總數用哪個來源計算」脫鉤）──
@@ -814,6 +861,9 @@ function calcProductInfo(product, data) {
       currLot.qty = Math.max(0, snapQty + lotIncoming + lotDelta);
     });
   }
+
+  // ── 先入先出分配（待報廢、批號明細、效期狀態都以分配後的數量為準）──
+  allocateLotsFifo(lots, stockNum, beipanSelectedLots);
 
   // ── Status（維持原邏輯，供舊呼叫端相容，混合了庫存量與批號效期兩件事）──
   let status = (stockSource || lots.length>0) ? 'ok' : 'none';

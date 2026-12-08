@@ -85,6 +85,7 @@ function refreshProducts() {
           expiryWarnDays: (r.expiryWarnDays === undefined ? null : r.expiryWarnDays),
           needQC:         !!r.needQC,
           group:          r.group || null,
+          poolInto:       r.poolInto || null,
           bottleVol:      (r.bottleVol === undefined ? null : r.bottleVol)
         };
       });
@@ -237,11 +238,38 @@ function getJinhuoRecords() {
 // 改成 server 端直接篩 source == 'manual'，這個條件本來就是所有呼叫端
 // （manualDelta()、checkDisposal Route B）唯一在乎的欄位，篩完只剩幾十筆，
 // 不會再有撈不完的問題。
-function getKucunChangelog() {
+function getKucunChangelog(pandian) {
   // 不加 orderBy：單純 source 等於篩選不需要複合索引就能查，加了 tsRaw
   // 排序反而會要求額外建立複合索引；消費端都是用 reduce 加總，不需要順序。
-  return firestoreQuery('kucun_changelog', null, 2000,
+  var manual = firestoreQuery('kucun_changelog', null, 2000,
     { fieldFilter: { field: { fieldPath: 'source' }, op: 'EQUAL', value: { stringValue: 'manual' } } });
+  // 另外帶上「最後一次盤點之後」的備盤紀錄（HEPES／Oil 分裝開封扣除用，跟網頁一致）
+  var cutoff = getPandianCutoff(pandian);
+  if (!cutoff) return manual;
+  var beipanLogs = getKucunChangelogByRange(cutoff, '9999').filter(function(l) { return l.source === 'beipan'; });
+  return manual.concat(beipanLogs);
+}
+
+// 盤點精確截止時間（同網頁 shared.js）：盤點日期 + completedAt（台灣時間）轉成 UTC ISO 字串。
+// 只比日期的話，盤點當天「盤點之前」的手動校正會被再扣一次。
+function getPandianCutoff(pandian) {
+  var date = ((pandian && pandian.date) || '').replace(/\//g, '-');
+  if (!date || !pandian.completedAt) return date;
+  var d = new Date(date + 'T' + pandian.completedAt + ':00+08:00');
+  return isNaN(d.getTime()) ? date : d.toISOString();
+}
+
+// 併入計算：poolInto 指向主品項（例如 102 明美併在 102 磊柏一起盤），紀錄視為主品項的
+function applyPool(records) {
+  var map = {};
+  PRODUCTS.forEach(function(p) { if (p.poolInto) map[p.id] = p.poolInto; });
+  return (records || []).map(function(r) {
+    if (!map[r.productId]) return r;
+    var copy = {};
+    Object.keys(r).forEach(function(k) { copy[k] = r[k]; });
+    copy.productId = map[r.productId];
+    return copy;
+  });
 }
 
 // 依時間區間查詢 changelog（伺服器端過濾，不整包撈回再用 JS 篩選）
@@ -265,6 +293,19 @@ function calcAllStock(beipan, pandian, jinhuo, changelog) {
   var stockMap = {};
   var beipanDate  = beipan  ? (beipan.date  || '').replace(/\//g, '-') : '';
   var pandianDate = pandian ? (pandian.date || '').replace(/\//g, '-') : '';
+  var pandianCutoff = getPandianCutoff(pandian);
+  jinhuo    = applyPool(jinhuo);
+  changelog = applyPool(changelog);
+
+  // 備盤分裝開封扣除（HEPES／Oil）
+  function beipanBulkDelta(productId, cutoff) {
+    return (changelog || []).reduce(function(sum, log) {
+      if (log.productId !== productId || log.source !== 'beipan') return sum;
+      if (log.action !== 'beipan' && log.action !== 'beipan_addon') return sum;
+      if ((log.tsRaw || '') <= cutoff) return sum;
+      return sum - Math.abs(log.bottlesOpened !== undefined ? log.bottlesOpened : (log.qtyDelta || 0));
+    }, 0);
+  }
 
   // 手動異動加總（action 需在允許清單內，logTime > cutoff）
   function manualDelta(productId, cutoff) {
@@ -280,6 +321,7 @@ function calcAllStock(beipan, pandian, jinhuo, changelog) {
   }
 
   PRODUCTS.forEach(function(p) {
+    if (p.poolInto) { stockMap[p.id] = null; return; }
     var beipanBatches = (beipan && beipan.batches ? beipan.batches : [])
       .filter(function(b) { return b.reagentId === p.id; });
     var hasBeiPan = beipanBatches.length > 0;
@@ -300,12 +342,14 @@ function calcAllStock(beipan, pandian, jinhuo, changelog) {
           if (r.productId !== p.id || r.isVoided || (r.receivedAt || '') <= pandianDate) return s;
           return s + (r.receivedQty || 0);
         }, 0);
-        stockNum = Math.max(0, (pandianItem.actual || 0) + newIn1 + manualDelta(p.id, pandianDate));
+        stockNum = Math.max(0, (pandianItem.actual || 0) + newIn1 + manualDelta(p.id, pandianCutoff));
       } else {
         // 正常備盤路線：備盤基準 + 備盤後進貨 + 手動異動
         var beipanCutoff = beipan.submittedAt || beipanDate;
+        var selected = beipanBatches.map(function(b) { return b.selectedLot; }).filter(Boolean);
         var newIn2 = (jinhuo || []).reduce(function(s, r) {
-          if (r.productId !== p.id || r.isVoided || (r.receivedAt || '') <= beipanDate) return s;
+          if (r.productId !== p.id || r.isVoided || (r.receivedAt || '') < beipanDate) return s;
+          if (selected.indexOf(r.lotNumber) !== -1) return s;
           return s + (r.receivedQty || 0);
         }, 0);
         stockNum = Math.max(0, unopened + newIn2 + manualDelta(p.id, beipanCutoff));
@@ -316,7 +360,7 @@ function calcAllStock(beipan, pandian, jinhuo, changelog) {
         if (r.productId !== p.id || r.isVoided || (r.receivedAt || '') <= pandianDate) return s;
         return s + (r.receivedQty || 0);
       }, 0);
-      stockNum = Math.max(0, (pandianItem.actual || 0) + newIn3 + manualDelta(p.id, pandianDate));
+      stockNum = Math.max(0, (pandianItem.actual || 0) + newIn3 + manualDelta(p.id, pandianCutoff) + beipanBulkDelta(p.id, pandianCutoff));
     } else {
       // 從未盤點：以全部進貨記錄為基準
       var totalJinhuo = (jinhuo || []).reduce(function(s, r) {
@@ -324,7 +368,7 @@ function calcAllStock(beipan, pandian, jinhuo, changelog) {
         return s + (r.receivedQty || 0);
       }, 0);
       if (totalJinhuo > 0) {
-        stockNum = Math.max(0, totalJinhuo + manualDelta(p.id, ''));
+        stockNum = Math.max(0, totalJinhuo + manualDelta(p.id, '') + beipanBulkDelta(p.id, ''));
       }
     }
 
@@ -464,7 +508,9 @@ function getBeipanLotHistory() {
   return history;
 }
 
-function checkDisposal(jinhuo, changelog, todayStr, beipanLotHistory, stockMap) {
+function checkDisposal(jinhuo, changelog, todayStr, beipanLotHistory, stockMap, beipan) {
+  jinhuo    = applyPool(jinhuo);
+  changelog = applyPool(changelog);
   var todayMs = new Date(todayStr).getTime();
   var PRODUCT_MAP = {};
   PRODUCTS.forEach(function(p) { PRODUCT_MAP[p.id] = p; });
@@ -484,18 +530,23 @@ function checkDisposal(jinhuo, changelog, todayStr, beipanLotHistory, stockMap) 
         lotNumber:  r.lotNumber || '—',
         expiryDate: (r.expiryDate || '').replace(/\//g, '-'),
         qty:        0,
+        received:   '',
       };
     }
     lotMap[key].qty += Number(r.receivedQty || 0);
+    if ((r.receivedAt || '') > lotMap[key].received) lotMap[key].received = r.receivedAt || '';
   });
 
-  // 路線 B：套用全部歷史 manual 異動（不設 cutoff）
+  // 路線 B：批號可分配上限（規則同網頁 calcLotCapacity）：
+  // 報廢／使用／借出／歸還照扣；盤點校正（adjust）只在批號過期後的扣除才算
   var MANUAL_ACTIONS = ['use', 'discard', 'adjust', 'lend', 'return'];
   (changelog || []).forEach(function(log) {
     if (log.source !== 'manual' || MANUAL_ACTIONS.indexOf(log.action) === -1) return;
     var key = (log.productId || '') + '|' + (log.lotNumber || '');
     if (!lotMap[key]) return;
-    lotMap[key].qty += Number(log.qtyDelta !== undefined ? log.qtyDelta : 0);
+    var q = Number(log.qtyDelta !== undefined ? log.qtyDelta : 0);
+    if (log.action === 'adjust' && !(q < 0 && (log.tsRaw || '').slice(0, 10) > lotMap[key].expiryDate)) return;
+    lotMap[key].qty += q;
   });
 
   // 路線 A：備盤 selectedLot → 覆蓋為 unopened + 備盤後進貨 + 備盤後 manual 異動
@@ -517,6 +568,32 @@ function checkDisposal(jinhuo, changelog, todayStr, beipanLotHistory, stockMap) 
       return s + Number(log.qtyDelta !== undefined ? log.qtyDelta : 0);
     }, 0);
     lotMap[k].qty = Math.max(0, bpEntry.unopened + lotIncoming + lotDelta);
+  });
+
+  // 先入先出：每個品項把目前總庫存從效期最晚的批號往回分配，分不到的視為已用完
+  var fixed = {};
+  ((beipan && beipan.batches) || []).forEach(function(bb) {
+    if (bb.selectedLot) fixed[bb.reagentId + '|' + bb.selectedLot] = true;
+  });
+  var byProduct = {};
+  Object.keys(lotMap).forEach(function(k) {
+    var pid = lotMap[k].productId;
+    (byProduct[pid] = byProduct[pid] || []).push(k);
+  });
+  Object.keys(byProduct).forEach(function(pid) {
+    var stock = stockMap ? stockMap[pid] : null;
+    if (stock === null || stock === undefined) return;
+    var remain = stock;
+    byProduct[pid].forEach(function(k) { if (fixed[k]) remain -= Math.max(0, lotMap[k].qty); });
+    byProduct[pid].filter(function(k) { return !fixed[k]; })
+      .sort(function(a, b) {
+        return lotMap[b].expiryDate.localeCompare(lotMap[a].expiryDate)
+          || lotMap[b].received.localeCompare(lotMap[a].received);
+      })
+      .forEach(function(k) {
+        lotMap[k].qty = Math.max(0, Math.min(lotMap[k].qty, remain));
+        remain -= lotMap[k].qty;
+      });
   });
 
   // 篩選：已過期且應丟棄數量 > 0
@@ -674,8 +751,8 @@ function buildEmail(critical, expiry, pendingDelay, qcOverdue, disposal, todaySt
       + '<th style="text-align:center;font-weight:600;border-bottom:1px solid #ddd;">批號</th>'
       + '<th style="text-align:center;font-weight:600;border-bottom:1px solid #ddd;">到期日</th>'
       + '<th style="text-align:center;font-weight:600;border-bottom:1px solid #ddd;">已逾期</th>'
-      + '<th style="text-align:center;font-weight:600;border-bottom:1px solid #ddd;">應丟棄瓶數</th>'
-      + '<th style="text-align:center;font-weight:600;border-bottom:1px solid #ddd;">應剩餘瓶數</th>'
+      + '<th style="text-align:center;font-weight:600;border-bottom:1px solid #ddd;">應丟棄數量</th>'
+      + '<th style="text-align:center;font-weight:600;border-bottom:1px solid #ddd;">品項現有庫存</th>'
       + '</tr>';
     items.forEach(function(a, i) {
       var rowBg = i % 2 === 0 ? '#fff' : '#fafafa';
@@ -788,7 +865,7 @@ function sendDailyAlert() {
     var beipan    = getLatestBeipan();
     var pandian   = getLatestPandian();
     var jinhuo    = getJinhuoRecords();
-    var changelog = getKucunChangelog();
+    var changelog = getKucunChangelog(pandian);
     var orders    = getOrders();
 
     if (!beipan && !pandian) {
@@ -802,7 +879,7 @@ function sendDailyAlert() {
     // 3. 各項警示
     var stockAlerts    = checkLowStock(stockMap);
     var expiryAlerts   = checkExpiry(jinhuo, todayStr);
-    var disposalAlerts = checkDisposal(jinhuo, changelog, todayStr, getBeipanLotHistory(), stockMap);
+    var disposalAlerts = checkDisposal(jinhuo, changelog, todayStr, getBeipanLotHistory(), stockMap, beipan);
     var delayAlerts    = checkPendingDelay(orders, todayStr);
     var qcAlerts       = checkQcOverdue(jinhuo, todayStr);
 
@@ -886,13 +963,13 @@ function forceAlert() {
     var beipan    = getLatestBeipan();
     var pandian   = getLatestPandian();
     var jinhuo    = getJinhuoRecords();
-    var changelog = getKucunChangelog();
+    var changelog = getKucunChangelog(pandian);
     var orders    = getOrders();
     if (!beipan && !pandian) { Logger.log('找不到快照'); return; }
     var stockMap      = calcAllStock(beipan, pandian, jinhuo, changelog);
     var critical      = checkLowStock(stockMap).critical;
     var expiryAlerts  = checkExpiry(jinhuo, todayStr);
-    var disposalAlerts = checkDisposal(jinhuo, changelog, todayStr, getBeipanLotHistory(), stockMap);
+    var disposalAlerts = checkDisposal(jinhuo, changelog, todayStr, getBeipanLotHistory(), stockMap, beipan);
     var delayAlerts   = checkPendingDelay(orders, todayStr);
     var qcAlerts      = checkQcOverdue(jinhuo, todayStr);
     var total = critical.length + expiryAlerts.length + disposalAlerts.length + delayAlerts.length + qcAlerts.length;
@@ -1045,9 +1122,9 @@ function testDisposalAlerts() {
   var beipan    = getLatestBeipan();
   var pandian   = getLatestPandian();
   var jinhuo    = getJinhuoRecords();
-  var changelog = getKucunChangelog();
+  var changelog = getKucunChangelog(pandian);
   var stockMap  = calcAllStock(beipan, pandian, jinhuo, changelog);
-  var disposal  = checkDisposal(jinhuo, changelog, todayStr, getBeipanLotHistory(), stockMap);
+  var disposal  = checkDisposal(jinhuo, changelog, todayStr, getBeipanLotHistory(), stockMap, beipan);
   Logger.log('[testDisposalAlerts] 待報廢批號：' + disposal.length + ' 個');
   disposal.forEach(function(d) {
     Logger.log('  ' + d.name + ' | 批號：' + d.lotNumber + ' | 應丟棄：' + d.qty + ' ' + d.unit + ' | 品項庫存：' + d.totalStock + ' ' + d.unit);
