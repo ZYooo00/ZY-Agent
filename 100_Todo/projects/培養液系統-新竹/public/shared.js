@@ -1,9 +1,17 @@
 // shared.js — 品項主檔、共用函數
 // 所有 HTML 頁面引用此檔，禁止在各頁面重複定義
 
-const APP_VERSION = '26.12.08b'; // 格式：YY.MM.DD
+const APP_VERSION = '26.12.08c'; // 格式：YY.MM.DD
 
 const CHANGELOG = [
+  {
+    version: '26.12.08c',
+    date: '2026-12-08',
+    changes: [
+      '【新增】培養液快到期（7 天內）且該批號還有剩，就會寄效期預警，即使已有更新的批號',
+      '【修正】TYB 新包裝、LensHooke 玻片標籤、Pure 100 長條碼的掃碼辨識',
+    ]
+  },
   {
     version: '26.12.08b',
     date: '2026-12-08',
@@ -916,6 +924,103 @@ function calcProductInfo(product, data) {
   });
 
   return { stockDisplay, stockSource, stockNum, pending, lots, status, stockStatus, expiryStatus, target, orangeDays, redDays };
+}
+
+// ───────────────────────────────────────
+// 條碼 / GS1 解析（進貨頁、庫存頁共用）
+// ───────────────────────────────────────
+// 品項的 gtin 欄位可填多組代碼，用逗號分隔（換包裝換條碼、或廠商自訂標籤碼）
+function productCodes(p) {
+  return String(p.gtin || '').split(/[,，\s]+/).filter(Boolean).map(c => c.padStart(14, '0'));
+}
+
+function matchProductsByGtin(gtin) {
+  if (!gtin) return [];
+  const norm = gtin.padStart(14, '0');
+  return PRODUCTS.filter(p => productCodes(p).includes(norm));
+}
+
+function gs1Date(yymmdd) {
+  if (!yymmdd || yymmdd.length < 6) return null;
+  const yy = yymmdd.slice(0,2), mm = yymmdd.slice(2,4), dd = yymmdd.slice(4,6);
+  const year = parseInt(yy) < 50 ? '20'+yy : '19'+yy;
+  return `${year}-${mm}-${dd === '00' ? '01' : dd}`;
+}
+
+// 依序讀出 GS1 欄位；定長欄位直接切，變動長度欄位讀到分隔符 FNC1 為止。欄位順序不限
+function parseGs1Sequence(text) {
+  const r = { lotNumber: null, expiryDate: null, gtin: null };
+  const FIXED = {'01':14,'11':6,'12':6,'13':6,'14':6,'15':6,'16':6,'17':6,'18':6,'19':6,'20':2};
+  const VARIABLE = /^(10|21|30|37|240|241|9[1-9])/;
+  let pos = 0;
+  while (pos < text.length) {
+    if (text[pos] === '\x1d') { pos++; continue; }
+    const ai = text.slice(pos, pos + 2);
+    if (FIXED[ai] !== undefined) {
+      const val = text.slice(pos + 2, pos + 2 + FIXED[ai]);
+      if (ai === '01') r.gtin = val;
+      if (ai === '17' || ai === '15') r.expiryDate = gs1Date(val);
+      pos += 2 + FIXED[ai];
+      continue;
+    }
+    const v = text.slice(pos).match(VARIABLE);
+    if (!v) break;
+    let end = text.indexOf('\x1d', pos + v[1].length);
+    if (end === -1) end = text.length;
+    if (v[1] === '10') r.lotNumber = text.slice(pos + 2, end);
+    pos = end;
+  }
+  return r;
+}
+
+// Pure 100：條碼裡的批號只有後四碼（GE11），盒上與系統用完整批號 100PS100GE11
+function fixVendorLot(r) {
+  if (r.gtin !== '07350025610030' || !r.lotNumber) return r;
+  const glued = r.lotNumber.match(/^([A-Z]{2}\d{2})17(\d{6})$/); // 少數掃碼器不帶分隔符，批號和效期黏在一起
+  if (glued) { r.lotNumber = glued[1]; r.expiryDate = gs1Date(glued[2]); }
+  if (/^[A-Z]{2}\d{2}$/.test(r.lotNumber)) r.lotNumber = '100PS100' + r.lotNumber;
+  return r;
+}
+
+function parseBarcode(text) {
+  const clean = v => v ? v.replace(/[^\x20-\x7E]/g, '').trim() || null : null;
+  // 剝除 GS1 符號識別碼前綴 (]C1, ]d2, ]Q3 等) 與開頭的 FNC1
+  text = text.replace(/^\][A-Za-z]\d/, '').replace(/^\x1d+/, '');
+
+  // GS1 with parentheses: (01)xxxx(10)LOT(17)YYMMDD
+  const r = { lotNumber: null, expiryDate: null, gtin: null };
+  const reParen = /\((\d{2,4})\)([^(]*)/g;
+  let m; let foundGS1 = false;
+  while ((m = reParen.exec(text)) !== null) {
+    foundGS1 = true;
+    const ai = m[1], val = m[2].trim();
+    if (ai === '01') r.gtin = val.replace(/\s/g, '');
+    if (ai === '10') r.lotNumber = val;
+    if (ai === '17') r.expiryDate = gs1Date(val);
+  }
+  if (foundGS1) { r.lotNumber = clean(r.lotNumber); return fixVendorLot(r); }
+
+  // GS1 raw：01 開頭，或帶 FNC1 分隔符（TYB 的方塊碼是批號在前、GTIN 在後）
+  if (/^01\d{14}/.test(text) || text.includes('\x1d')) {
+    const g = parseGs1Sequence(text);
+    if (g.gtin) { g.lotNumber = clean(g.lotNumber); return fixVendorLot(g); }
+  }
+
+  // 純 GTIN-13 / GTIN-14，或已登錄在品項上的自訂代碼 → 只識別品項，批號效期手動填
+  if (/^\d{13,14}$/.test(text) || matchProductsByGtin(text.trim()).length) {
+    r.gtin = /^\d+$/.test(text) ? text.padStart(14, '0') : text.trim();
+    return r;
+  }
+
+  // Fallback: treat as lot number
+  r.lotNumber = text.trim();
+  return r;
+}
+
+// 長條碼只拍到一部分時，相機常讀出 8 碼以內的假數字 → 丟掉繼續掃
+function isScanNoise(text, result) {
+  const format = result?.result?.format?.formatName;
+  return ['ITF', 'EAN_8', 'UPC_E'].includes(format) && String(text).length <= 8;
 }
 
 // 共用的寫入異動日誌函數

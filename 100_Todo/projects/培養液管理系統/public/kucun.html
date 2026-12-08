@@ -687,7 +687,7 @@
 <div id="toast"></div>
 
 <script src="https://unpkg.com/html5-qrcode@2.3.8/html5-qrcode.min.js"></script>
-<script src="shared.js?v=31"></script>
+<script src="shared.js?v=32"></script>
 <script>
 const STATUS_ORDER = { crit:0, warn:1, ok:2, none:3 };
 
@@ -820,7 +820,7 @@ function calcKPIs() {
     if (!p.paused && info.target !== null && info.stockNum !== null && info.stockNum < info.target) shortageCount++;
     info.lots.forEach(lot => {
       const d = daysBetween(lot.expiry);
-      if (d !== null && d > 0 && d <= info.orangeDays) expiringCount++;
+      if (d !== null && d > 0 && d <= info.orangeDays && (lot.qty || 0) > 0) expiringCount++;
       if (d !== null && d <= 0 && (lot.qty || 0) > 0) disposalCount++;
     });
     if (info.pending > 0) pendingCount++;
@@ -969,7 +969,7 @@ function renderInventoryTable(data) {
   } else if (kpiFilter === 'expiring') {
     products = products.filter(p => {
       const info = productInfoCache[p.id];
-      return info.lots.some(l => { const d = daysBetween(l.expiry); return d !== null && d > 0 && d <= info.orangeDays; });
+      return info.lots.some(l => { const d = daysBetween(l.expiry); return d !== null && d > 0 && d <= info.orangeDays && (l.qty || 0) > 0; });
     });
   } else if (kpiFilter === 'pending') {
     products = products.filter(p => productInfoCache[p.id].pending > 0);
@@ -2224,70 +2224,7 @@ async function _submitLogImpl() {
   });
 }
 
-// ════════════════════════════════
-// BARCODE / GS1 PARSER（複製自 jinhuo.html）
-// ════════════════════════════════
-function matchProductByGtin(gtin) {
-  if (!gtin) return null;
-  const norm = gtin.padStart(14, '0');
-  return PRODUCTS.find(p => p.gtin && p.gtin.padStart(14, '0') === norm) || null;
-}
-
-function matchProductsByGtin(gtin) {
-  if (!gtin) return [];
-  const norm = gtin.padStart(14, '0');
-  return PRODUCTS.filter(p => p.gtin && p.gtin.padStart(14, '0') === norm);
-}
-
-function parseBarcode(text) {
-  const r = { lotNumber: null, expiryDate: null, gtin: null };
-  text = text.replace(/^\][A-Za-z]\d/, '');
-  text = text.replace(/^\x1d+/, '');
-  const reParen = /\((\d{2,4})\)([^(]*)/g;
-  let m; let foundGS1 = false;
-  while ((m = reParen.exec(text)) !== null) {
-    foundGS1 = true;
-    const ai = m[1], val = m[2].trim();
-    if (ai === '01') r.gtin = val;
-    if (ai === '10') r.lotNumber = val;
-    if (ai === '17') r.expiryDate = gs1Date(val);
-  }
-  if (r.lotNumber) r.lotNumber = r.lotNumber.replace(/[^\x20-\x7E]/g, '').trim() || null;
-  if (foundGS1) return r;
-  if (/^01\d{14}/.test(text)) {
-    r.gtin = text.slice(2, 16);
-    let pos = 16;
-    const FIXED = {'11':6,'12':6,'13':6,'14':6,'15':6,'16':6,'17':6,'18':6,'19':6,'20':2};
-    while (pos < text.length) {
-      if (text[pos] === '\x1d') { pos++; continue; }
-      const ai = text.slice(pos, pos + 2);
-      if (FIXED[ai] !== undefined) {
-        const val = text.slice(pos + 2, pos + 2 + FIXED[ai]);
-        if (ai === '17' || ai === '15') r.expiryDate = gs1Date(val);
-        pos += 2 + FIXED[ai];
-      } else if (ai === '10') {
-        const fnc1 = text.indexOf('\x1d', pos + 2);
-        r.lotNumber = fnc1 === -1 ? text.slice(pos + 2) : text.slice(pos + 2, fnc1);
-        pos = fnc1 === -1 ? text.length : fnc1;
-      } else { break; }
-    }
-    if (r.lotNumber) r.lotNumber = r.lotNumber.replace(/[^\x20-\x7E]/g, '').trim() || null;
-    if (r.gtin || r.lotNumber || r.expiryDate) return r;
-  }
-  if (/^\d{13,14}$/.test(text)) {
-    r.gtin = text.padStart(14, '0');
-    return r;
-  }
-  r.lotNumber = text.trim();
-  return r;
-}
-
-function gs1Date(yymmdd) {
-  if (!yymmdd || yymmdd.length < 6) return null;
-  const yy = yymmdd.slice(0,2), mm = yymmdd.slice(2,4), dd = yymmdd.slice(4,6);
-  const year = parseInt(yy) < 50 ? '20'+yy : '19'+yy;
-  return `${year}-${mm}-${dd === '00' ? '01' : dd}`;
-}
+// 條碼解析函式在 shared.js
 
 // ════════════════════════════════
 // LOG MODAL 掃碼器（含 Android 多鏡頭切換）
@@ -2308,7 +2245,7 @@ function startLogScanner() {
   _logScanner.start(
     { facingMode: 'environment' },
     { fps: 10, qrbox: { width: 260, height: 160 } },
-    (decoded) => { stopLogScanner(); parseAndFillLogQR(decoded); },
+    (decoded, result) => { if (isScanNoise(decoded, result)) return; stopLogScanner(); parseAndFillLogQR(decoded); },
     () => {}
   ).then(async () => {
     // Android 自動對焦
@@ -2359,7 +2296,7 @@ async function switchLogCamera() {
   _logScanner.start(
     { deviceId: { exact: _logCameraDevices[_logCameraIdx].deviceId } },
     { fps: 10, qrbox: { width: 260, height: 160 } },
-    (decoded) => { stopLogScanner(); parseAndFillLogQR(decoded); },
+    (decoded, result) => { if (isScanNoise(decoded, result)) return; stopLogScanner(); parseAndFillLogQR(decoded); },
     () => {}
   ).then(() => {
     _logScanner.applyVideoConstraints({ advanced: [{ focusMode: 'continuous' }] }).catch(() => {});
@@ -2370,8 +2307,7 @@ function parseAndFillLogQR(text) {
   const parsed = parseBarcode(text);
 
   if (parsed.gtin) {
-    const norm = parsed.gtin.padStart(14, '0');
-    const matches = PRODUCTS.filter(p => p.gtin && p.gtin.padStart(14, '0') === norm);
+    const matches = matchProductsByGtin(parsed.gtin);
     if (matches.length >= 1) {
       document.getElementById('log-product').value = matches[0].id;
       updateLogLotOptions();

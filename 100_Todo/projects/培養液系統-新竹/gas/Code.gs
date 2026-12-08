@@ -394,7 +394,13 @@ function checkLowStock(stockMap) {
   return { critical: critical };
 }
 
-function checkExpiry(jinhuo, todayStr) {
+// lotMap（buildLotMap 的結果）、beipan 只用於培養液：該批號還有剩才預警，不管有沒有更新的批號；
+// 其他品項維持原規則（有效期更晚的批號就不提醒舊批）
+function checkExpiry(jinhuo, todayStr, lotMap, beipan) {
+  var openLots = {};
+  ((beipan && beipan.batches) || []).forEach(function(b) {
+    if ((b.remaining || 0) > 0 && b.selectedLot) openLots[b.reagentId + '|' + b.selectedLot] = true;
+  });
   var alerts = [];
   var todayMs = new Date(todayStr).getTime();
   var PRODUCT_MAP = {};
@@ -420,7 +426,12 @@ function checkExpiry(jinhuo, todayStr) {
       if ((r2.lotNumber || '') === (r.lotNumber || '')) return false;
       return (r2.expiryDate || '').replace(/\//g, '-') > expStr;
     });
-    if (hasNewerBatch) return;
+    if (p.group === '培養液' && lotMap) {
+      var left = lotMap[key] ? lotMap[key].qty : 0;
+      if (left <= 0 && !openLots[key]) return; // 已經用完
+    } else if (hasNewerBatch) {
+      return;
+    }
 
     seen[key] = true;
     alerts.push({
@@ -507,12 +518,10 @@ function getBeipanLotHistory() {
   return history;
 }
 
-function checkDisposal(jinhuo, changelog, todayStr, beipanLotHistory, stockMap, beipan) {
+// 每個「品項|批號」目前推算還剩多少（待報廢與培養液效期預警共用）
+function buildLotMap(jinhuo, changelog, beipanLotHistory, stockMap, beipan) {
   jinhuo    = applyPool(jinhuo);
   changelog = applyPool(changelog);
-  var todayMs = new Date(todayStr).getTime();
-  var PRODUCT_MAP = {};
-  PRODUCTS.forEach(function(p) { PRODUCT_MAP[p.id] = p; });
 
   // 備盤批號 Map（key = productId|lotNumber）：改用整個備盤歷史裡「該批號最後一次」的紀錄，
   // 而不是只看最新一天的快照，這樣批號用罄後也還查得到它最後的正確狀態。
@@ -594,6 +603,15 @@ function checkDisposal(jinhuo, changelog, todayStr, beipanLotHistory, stockMap, 
         remain -= lotMap[k].qty;
       });
   });
+
+  return lotMap;
+}
+
+function checkDisposal(jinhuo, changelog, todayStr, beipanLotHistory, stockMap, beipan) {
+  var todayMs = new Date(todayStr).getTime();
+  var PRODUCT_MAP = {};
+  PRODUCTS.forEach(function(p) { PRODUCT_MAP[p.id] = p; });
+  var lotMap = buildLotMap(jinhuo, changelog, beipanLotHistory, stockMap, beipan);
 
   // 篩選：已到期（含今天）且應丟棄數量 > 0
   var alerts = [];
@@ -877,7 +895,7 @@ function sendDailyAlert() {
 
     // 3. 各項警示
     var stockAlerts    = checkLowStock(stockMap);
-    var expiryAlerts   = checkExpiry(jinhuo, todayStr);
+    var expiryAlerts   = checkExpiry(jinhuo, todayStr, buildLotMap(jinhuo, changelog, getBeipanLotHistory(), stockMap, beipan), beipan);
     var disposalAlerts = checkDisposal(jinhuo, changelog, todayStr, getBeipanLotHistory(), stockMap, beipan);
     var delayAlerts    = checkPendingDelay(orders, todayStr);
     var qcAlerts       = checkQcOverdue(jinhuo, todayStr);
@@ -967,7 +985,7 @@ function forceAlert() {
     if (!beipan && !pandian) { Logger.log('找不到快照'); return; }
     var stockMap      = calcAllStock(beipan, pandian, jinhuo, changelog);
     var critical      = checkLowStock(stockMap).critical;
-    var expiryAlerts  = checkExpiry(jinhuo, todayStr);
+    var expiryAlerts  = checkExpiry(jinhuo, todayStr, buildLotMap(jinhuo, changelog, getBeipanLotHistory(), stockMap, beipan), beipan);
     var disposalAlerts = checkDisposal(jinhuo, changelog, todayStr, getBeipanLotHistory(), stockMap, beipan);
     var delayAlerts   = checkPendingDelay(orders, todayStr);
     var qcAlerts      = checkQcOverdue(jinhuo, todayStr);
