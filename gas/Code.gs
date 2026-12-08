@@ -4,11 +4,14 @@
 // 版本：2026-06-26b
 // ════════════════════════════════════════════════════════════════════
 
-// ── 設定 ────────────────────────────────────────────────────────────
+// ── 院所設定（兩院程式只有這一段不同，其他部分請保持一致）──────────
 var CONFIG = {
   project:          'stork11-embryo-lab',
-  recipients:       ['gordon.kao@stork11.com', 'tini.lee@stork11.com'],
   kucunUrl:         'https://stork11-embryo-lab.web.app/kucun.html',
+  beipanUrl:        'https://stork11-embryo-lab.web.app/beipan.html',
+  senderName:       'Stork11 培養液系統',
+  inventoryFixed:   ['gordon.kao@stork11.com'],  // 庫存／報廢通報固定收件人（後臺勾選名單之外一定會收）
+  monthlyTo:        'inventory',  // 月報表收件人：'staff' 全員、'inventory' 同庫存通報名單
   pendingMilestones: [15, 30],  // 提醒里程碑（天）
   pendingGraceDays:  4,          // 每個里程碑的緩衝視窗（天）
   qcOverdueDays:    3,
@@ -958,8 +961,8 @@ function sendDailyAlert() {
 
     // 5. 組裝並發送
     var email = buildEmail(criticalToSend, expiryAlerts, delayAlerts, qcToSend, disposalAlerts, todayStr);
-    GmailApp.sendEmail(CONFIG.recipients.join(','), email.subject, '', { htmlBody: email.htmlBody, name: 'Stork11 培養液系統' });
-    Logger.log('[' + todayStr + '] 發信完成：' + total + ' 項警示（缺貨:' + criticalToSend.length + ' 效期:' + expiryAlerts.length + ' 待報廢:' + disposalAlerts.length + ' 待收:' + delayAlerts.length + ' QC:' + qcToSend.length + '），收件人：' + CONFIG.recipients.join(', '));
+    GmailApp.sendEmail(getInventoryRecipients().join(','), email.subject, '', { htmlBody: email.htmlBody, name: CONFIG.senderName });
+    Logger.log('[' + todayStr + '] 發信完成：' + total + ' 項警示（缺貨:' + criticalToSend.length + ' 效期:' + expiryAlerts.length + ' 待報廢:' + disposalAlerts.length + ' 待收:' + delayAlerts.length + ' QC:' + qcToSend.length + '），收件人：' + getInventoryRecipients().join(', '));
 
   } catch (e) {
     Logger.log('[' + todayStr + '] sendDailyAlert 錯誤：' + e.message + '\n' + e.stack);
@@ -993,7 +996,7 @@ function forceAlert() {
     var total = critical.length + expiryAlerts.length + disposalAlerts.length + delayAlerts.length + qcAlerts.length;
     if (total === 0) { Logger.log('目前無任何警示'); return; }
     var email = buildEmail(critical, expiryAlerts, delayAlerts, qcAlerts, disposalAlerts, todayStr);
-    GmailApp.sendEmail(CONFIG.recipients.join(','), email.subject, '', { htmlBody: email.htmlBody, name: 'Stork11 培養液系統' });
+    GmailApp.sendEmail(getInventoryRecipients().join(','), email.subject, '', { htmlBody: email.htmlBody, name: CONFIG.senderName });
     Logger.log('forceAlert 發送完成：' + total + ' 項');
   } catch (e) {
     Logger.log('forceAlert 錯誤：' + e.message);
@@ -1012,11 +1015,55 @@ function getStaffEmails() {
     .map(function(s) { return s.gmail; });
 }
 
-// 自動修復觸發器：程式用 clasp push 更新後，排程不會跟著換，必須有人手動執行 createBeipanCheckTrigger()，
-// 2026-12-03 就發生過「新程式已上線，但舊的每天 21:00 觸發器沒被換掉，16:45、18:45 根本沒跑」。
+// 收件人分兩種，都在寄信當下讀後臺（admin.html 人員名單管理），改名單不用改程式：
+//   getAlertRecipients()     備盤未送出提醒、月報表 → 所有啟用且有填 gmail 的人員
+//   getInventoryRecipients() 每日庫存／報廢通報     → 有勾「收庫存警報」的人員 + 固定收件人
+
+function uniqueEmails(list) {
+  var seen = {}, out = [];
+  list.forEach(function(addr) {
+    var a = String(addr || '').trim();
+    var k = a.toLowerCase();
+    if (a && !seen[k]) { seen[k] = true; out.push(a); }
+  });
+  return out;
+}
+
+function getAlertRecipients() {
+  var list = [];
+  try { list = getStaffEmails(); }
+  catch (e) { Logger.log('[收件人] 讀取後臺人員名單失敗：' + e.message); }
+  // 名單讀不到時退回固定收件人，避免整封信發不出去
+  if (list.length === 0) list = CONFIG.inventoryFixed.slice();
+  return uniqueEmails(list);
+}
+
+function getInventoryRecipients() {
+  var list = [];
+  try {
+    list = firestoreQuery('staff_config', null, 100)
+      .filter(function(s) { return s.active !== false && s.stockAlert === true && s.gmail; })
+      .map(function(s) { return s.gmail; });
+  } catch (e) { Logger.log('[收件人] 讀取庫存警報名單失敗：' + e.message); }
+  return uniqueEmails(list.concat(CONFIG.inventoryFixed));
+}
+
+function getMonthlyRecipients() {
+  return CONFIG.monthlyTo === 'inventory' ? getInventoryRecipients() : getAlertRecipients();
+}
+
+// 測試用：只把「現在實際會收到信的人」印到執行紀錄，不寄任何信
+function testRecipients() {
+  Logger.log('庫存／報廢通報：\n' + getInventoryRecipients().join('\n'));
+  Logger.log('備盤提醒：\n' + getAlertRecipients().join('\n'));
+  Logger.log('月報表：\n' + getMonthlyRecipients().join('\n'));
+}
+
+// 自動修復觸發器：程式用 clasp push 更新後，排程不會跟著換，必須有人手動執行 createBeipanCheckTrigger()。
+// 台北版 2026-12-03 發生過「新程式已上線，但舊的每天 21:00 觸發器沒被換掉，16:45、18:45 根本沒跑」。
 // 這裡每次被觸發時先數一下 checkBeipanSubmitted 的觸發器是不是 3 個（16、18、20 點各一個），
-// 不是就自己重建。Apps Script 讀不到單一觸發器的小時，只能用「數量」判斷；
-// 舊版只有 1 個，數量不符會被修復。失敗不能影響後面的檢查與發信，所以獨立 try/catch。
+// 不是就自己重建。Apps Script 讀不到單一觸發器的小時，只能用「數量」判斷。
+// 失敗不能影響後面的檢查與發信，所以獨立 try/catch。
 function ensureBeipanTriggers() {
   try {
     var n = ScriptApp.getProjectTriggers().filter(function(t) {
@@ -1062,7 +1109,7 @@ function checkBeipanSubmitted(force) {
       return;
     }
 
-    var recipients = getStaffEmails();
+    var recipients = getAlertRecipients();
     if (recipients.length === 0) {
       Logger.log('[' + todayStr + '] 今日備盤尚未有效送出，但後臺人員名單目前沒有任何已填 gmail 的人員，無法發信。請到 admin.html 人員名單管理分頁補上 email。');
       return;
@@ -1080,11 +1127,11 @@ function checkBeipanSubmitted(force) {
       + '<p style="margin:0 0 12px;font-size:16px;font-weight:700;color:#c0392b;">' + warningLine + '</p>'
       + '<p style="margin:0 0 12px;font-size:13px;color:#777;">本次檢查時間：' + todayStr.replace(/-/g, '/') + ' ' + timeStr + '（每日 16:45、18:45、20:45 各檢查一次，備盤送出後即停止提醒）</p>'
       + '<p style="margin:0 0 16px;">因為備盤送出與庫存扣除連動，若確實已經備盤完成，請盡快到系統送出，避免影響明日庫存判斷。</p>'
-      + '<p style="margin:0;"><a href="https://stork11-embryo-lab.web.app/beipan.html" style="color:#1a6496;">前往備盤頁面 →</a></p>'
+      + '<p style="margin:0;"><a href="' + CONFIG.beipanUrl + '" style="color:#1a6496;">前往備盤頁面 →</a></p>'
       + '<div style="margin-top:24px;padding-top:12px;border-top:1px solid #e0e0e0;font-size:13px;color:#777;">此信件由系統自動發送，請勿直接回覆</div>'
       + '</div>';
 
-    GmailApp.sendEmail(recipients.join(','), subject, '', { htmlBody: htmlBody, name: 'Stork11 培養液系統' });
+    GmailApp.sendEmail(recipients.join(','), subject, '', { htmlBody: htmlBody, name: CONFIG.senderName });
     Logger.log('[' + todayStr + '] 今日備盤未有效送出（' + (hasEmptyBatches ? '內容異常空白' : '完全沒有紀錄') + '），已發提醒信給：' + recipients.join(', '));
 
   } catch (e) {
@@ -1102,10 +1149,10 @@ function testSendToGordon() {
     + '<p style="margin:0 0 12px;font-size:16px;font-weight:700;color:#c0392b;">⚠️ ' + timeStr + ' 檢查：今日備盤尚未送出</p>'
     + '<p style="margin:0 0 12px;font-size:13px;color:#777;">本次檢查時間：' + todayStr.replace(/-/g, '/') + ' ' + timeStr + '（每日 16:45、18:45、20:45 各檢查一次，備盤送出後即停止提醒）</p>'
     + '<p style="margin:0 0 16px;">因為備盤送出與庫存扣除連動，若確實已經備盤完成，請盡快到系統送出，避免影響明日庫存判斷。</p>'
-    + '<p style="margin:0;"><a href="https://stork11-embryo-lab.web.app/beipan.html" style="color:#1a6496;">前往備盤頁面 →</a></p>'
+    + '<p style="margin:0;"><a href="' + CONFIG.beipanUrl + '" style="color:#1a6496;">前往備盤頁面 →</a></p>'
     + '<div style="margin-top:24px;padding-top:12px;border-top:1px solid #e0e0e0;font-size:13px;color:#777;">此信件由系統自動發送，請勿直接回覆（測試信，實際觸發條件為每日 16:45、18:45、20:45 檢查備盤是否送出）</div>'
     + '</div>';
-  GmailApp.sendEmail('gordon08250209@gmail.com', subject, '', { htmlBody: htmlBody, name: 'Stork11 培養液系統' });
+  GmailApp.sendEmail('gordon08250209@gmail.com', subject, '', { htmlBody: htmlBody, name: CONFIG.senderName });
   Logger.log('測試信已寄給 gordon08250209@gmail.com');
 }
 
@@ -1255,8 +1302,8 @@ function sendMonthlyUsageReport() {
     });
 
     var email = buildMonthlyReportEmail(boundaries, monthChangelogs, todayStr);
-    GmailApp.sendEmail(CONFIG.recipients.join(','), email.subject, '', { htmlBody: email.htmlBody, name: 'Stork11 培養液系統' });
-    Logger.log('[' + todayStr + '] 月報表發送完成，統計區間：' + boundaries[0].label + ' ～ ' + boundaries[2].label + '，收件人：' + CONFIG.recipients.join(', '));
+    GmailApp.sendEmail(getMonthlyRecipients().join(','), email.subject, '', { htmlBody: email.htmlBody, name: CONFIG.senderName });
+    Logger.log('[' + todayStr + '] 月報表發送完成，統計區間：' + boundaries[0].label + ' ～ ' + boundaries[2].label + '，收件人：' + getMonthlyRecipients().join(', '));
   } catch (e) {
     Logger.log('[' + todayStr + '] sendMonthlyUsageReport 錯誤：' + e.message + '\n' + e.stack);
   }

@@ -132,13 +132,13 @@
       <div class="flex items-center justify-between mb-3">
         <div>
           <h2 class="heading font-semibold text-slate-800 text-lg">人員名單管理</h2>
-          <p class="section-note mt-1">對應現行 shared.js 的 STAFF_LIST，六個前臺頁面的人員下拉選單皆讀取此清單。停用人員不會被刪除，避免歷史紀錄找不到姓名。Gmail 欄位供未來綁定個人 Google 帳號登入使用。</p>
+          <p class="section-note mt-1">對應現行 shared.js 的 STAFF_LIST，六個前臺頁面的人員下拉選單皆讀取此清單。停用人員不會被刪除，避免歷史紀錄找不到姓名。Gmail 欄位用於寄送通知信。勾選「收庫存警報」的人會收到每日庫存／報廢通報（gordon.kao@stork11.com 固定會收到）。</p>
         </div>
         <button class="btn-primary" style="width:auto">+ 新增人員</button>
       </div>
       <div class="card overflow-x-auto">
         <table class="admin-table">
-          <thead><tr><th style="width:36px"></th><th>姓名</th><th>Gmail</th><th>啟用狀態</th><th style="width:80px">排序</th><th style="width:60px"></th></tr></thead>
+          <thead><tr><th style="width:36px"></th><th>姓名</th><th>Gmail</th><th>啟用狀態</th><th>收庫存警報</th><th style="width:80px">排序</th><th style="width:60px"></th></tr></thead>
           <tbody id="staff-tbody"></tbody>
         </table>
       </div>
@@ -492,6 +492,7 @@ function renderStaff() {
       <td><input class="field-input" data-field="name" value="${s.name || ''}"></td>
       <td><input class="field-input" data-field="gmail" placeholder="尚未綁定" value="${s.gmail || ''}"></td>
       <td><label class="toggle"><input type="checkbox" data-field="active" ${s.active ? 'checked' : ''}><span class="toggle-track"></span></label></td>
+      <td><label class="toggle"><input type="checkbox" data-field="stockAlert" ${s.stockAlert ? 'checked' : ''}><span class="toggle-track"></span></label></td>
       <td><input class="field-input" data-field="sortOrder" value="${s.sortOrder ?? i + 1}"></td>
       <td><button class="text-xs text-red-500 hover:underline" data-action="delete">刪除</button></td>
     </tr>`).join('');
@@ -899,7 +900,7 @@ function wireRowEvents(tbodyId, list, saveFn, deleteFn, onDeleted) {
 
 document.querySelector('#panel-staff .btn-primary').addEventListener('click', async () => {
   const id = 'staff-' + Date.now();
-  const newStaff = { id, name: '', gmail: '', active: true, sortOrder: staffList.length + 1 };
+  const newStaff = { id, name: '', gmail: '', active: true, stockAlert: false, sortOrder: staffList.length + 1 };
   staffList.push(newStaff);
   renderStaff();
   try { await upsertStaffMember(newStaff); } catch (e) { console.warn('[admin] 新增人員失敗', e); }

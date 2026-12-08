@@ -326,4 +326,4 @@ function fsDocToObj(doc) {
 - 這是**新竹版**，Firebase 專案 `stork-hsinchu-embryo-lab`，正式站 `https://stork-embryo-lab.web.app`。**台北版**是另一個專案 `stork11-embryo-lab`，用 `/cultivate-update`，兩邊不可混用。
 - 部署一律在 `100_Todo/projects/培養液系統-新竹` 資料夾執行並帶 `--project stork-hsinchu-embryo-lab`，避免誤部署到台北。根目錄的 `.firebaserc` 預設指向台北。
 - 新竹版 GAS 在 `100_Todo/projects/培養液系統-新竹/gas/`，目前尚未建立 Apps Script 專案、未設觸發器，收件人暫放 gordon08250209。
-- 新竹版的客製化不用同步回台北版，反之亦然。
+- 兩院版型與功能要保持一致（ZY 2026-12-08）：改一院的程式或畫面，另一院要同步；只有品項、安全庫存、公式等後台數值各院自訂。
