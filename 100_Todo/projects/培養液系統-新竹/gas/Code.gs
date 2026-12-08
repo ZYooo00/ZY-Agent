@@ -11,7 +11,7 @@ var CONFIG = {
   beipanUrl:        'https://stork-embryo-lab.web.app/beipan.html',
   senderName:       'Stork 新竹培養液系統',
   inventoryFixed:   ['gordon.kao@stork11.com'],  // 庫存／報廢通報固定收件人（後臺勾選名單之外一定會收）
-  monthlyTo:        'staff',  // 月報表收件人：'staff' 全員、'inventory' 同庫存通報名單
+  monthlyTo:        'inventory',  // 月報表收件人：'staff' 全員、'inventory' 同庫存通報名單
   pendingMilestones: [15, 30],  // 提醒里程碑（天）
   pendingGraceDays:  4,          // 每個里程碑的緩衝視窗（天）
   qcOverdueDays:    3,
