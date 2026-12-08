@@ -495,7 +495,7 @@ function checkPendingDelay(orders, todayStr) {
 // 導致系統誤判「這批還有一堆沒報廢」而持續發信催促——這正是報廢提醒信誤報的根因。
 function getBeipanLotHistory() {
   var rows = firestoreQuery('beipan_snapshots',
-    [{ field: { fieldPath: 'date' }, direction: 'ASCENDING' }], 300);
+    [{ field: { fieldPath: 'date' }, direction: 'DESCENDING' }], 300).reverse(); // 取最新 300 筆，再依日期舊→新套用
   var history = {};
   rows.forEach(function(snap) {
     var cutoff = snap.submittedAt || (snap.date || '').replace(/\//g, '-');
