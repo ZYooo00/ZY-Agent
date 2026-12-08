@@ -11,7 +11,7 @@ var CONFIG = {
   beipanUrl:        'https://stork-embryo-lab.web.app/beipan.html',
   senderName:       'Stork 新竹培養液系統',
   inventoryFixed:   ['gordon.kao@stork11.com'],  // 庫存／報廢通報固定收件人（後臺勾選名單之外一定會收）
-  monthlyTo:        'inventory',  // 月報表收件人：'staff' 全員、'inventory' 同庫存通報名單
+  monthlyReport:    false,  // 每月用量報表信：已停寄（網頁分頁可直接查看）
   pendingMilestones: [15, 30],  // 提醒里程碑（天）
   pendingGraceDays:  4,          // 每個里程碑的緩衝視窗（天）
   qcOverdueDays:    3,
@@ -1049,14 +1049,15 @@ function getInventoryRecipients() {
 }
 
 function getMonthlyRecipients() {
-  return CONFIG.monthlyTo === 'inventory' ? getInventoryRecipients() : getAlertRecipients();
+  return getInventoryRecipients();
 }
 
 // 測試用：只把「現在實際會收到信的人」印到執行紀錄，不寄任何信
 function testRecipients() {
   Logger.log('庫存／報廢通報：\n' + getInventoryRecipients().join('\n'));
   Logger.log('備盤提醒：\n' + getAlertRecipients().join('\n'));
-  Logger.log('月報表：\n' + getMonthlyRecipients().join('\n'));
+  if (!CONFIG.monthlyReport) Logger.log('月報表：已停寄');
+  else Logger.log('月報表收件人：' + getMonthlyRecipients().join(', '));
 }
 
 // 自動修復觸發器：程式用 clasp push 更新後，排程不會跟著換，必須有人手動執行 createBeipanCheckTrigger()。
@@ -1283,6 +1284,7 @@ function buildMonthlyReportEmail(monthBoundaries, monthChangelogs, todayStr) {
 }
 
 function sendMonthlyUsageReport() {
+  if (!CONFIG.monthlyReport) { Logger.log('月報表已停寄'); return; }
   refreshProducts();
   var tz       = 'Asia/Taipei';
   var todayStr = Utilities.formatDate(new Date(), tz, 'yyyy-MM-dd');
@@ -1331,11 +1333,13 @@ function setupTrigger() {
     .inTimezone('Asia/Taipei')
     .create();
   // 建立每月 1 號 08:00 Asia/Taipei 觸發器
-  ScriptApp.newTrigger('sendMonthlyUsageReport')
-    .timeBased()
-    .onMonthDay(1)
-    .atHour(8)
-    .inTimezone('Asia/Taipei')
-    .create();
-  Logger.log('觸發器已設定：每天 07:00 執行 sendDailyAlert，每月 1 號 08:00 執行 sendMonthlyUsageReport（Asia/Taipei）');
+  if (CONFIG.monthlyReport) {
+    ScriptApp.newTrigger('sendMonthlyUsageReport')
+      .timeBased()
+      .onMonthDay(1)
+      .atHour(8)
+      .inTimezone('Asia/Taipei')
+      .create();
+  }
+  Logger.log('觸發器已設定：每天 07:00 執行 sendDailyAlert（Asia/Taipei）');
 }
