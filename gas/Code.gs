@@ -413,7 +413,7 @@ function checkExpiry(jinhuo, todayStr) {
     var expStr   = (r.expiryDate || '').replace(/\//g, '-');
     var expMs    = new Date(expStr).getTime();
     var daysLeft = Math.round((expMs - todayMs) / 86400000);
-    if (daysLeft > warnDays || daysLeft < 0) return;
+    if (daysLeft > warnDays || daysLeft <= 0) return; // 到期當天起改列「待報廢」
 
     // 若同一品項已有效期更新的備用批次（已到貨、未作廢），跳過舊批次警告
     var hasNewerBatch = (jinhuo || []).some(function(r2) {
@@ -545,7 +545,7 @@ function checkDisposal(jinhuo, changelog, todayStr, beipanLotHistory, stockMap, 
     var key = (log.productId || '') + '|' + (log.lotNumber || '');
     if (!lotMap[key]) return;
     var q = Number(log.qtyDelta !== undefined ? log.qtyDelta : 0);
-    if (log.action === 'adjust' && !(q < 0 && (log.tsRaw || '').slice(0, 10) > lotMap[key].expiryDate)) return;
+    if (log.action === 'adjust' && !(q < 0 && (log.tsRaw || '').slice(0, 10) >= lotMap[key].expiryDate)) return;
     lotMap[key].qty += q;
   });
 
@@ -596,13 +596,13 @@ function checkDisposal(jinhuo, changelog, todayStr, beipanLotHistory, stockMap, 
       });
   });
 
-  // 篩選：已過期且應丟棄數量 > 0
+  // 篩選：已到期（含今天）且應丟棄數量 > 0
   var alerts = [];
   Object.keys(lotMap).forEach(function(key) {
     var lot = lotMap[key];
     var expMs = new Date(lot.expiryDate).getTime();
     var daysOverdue = Math.round((todayMs - expMs) / 86400000);
-    if (daysOverdue <= 0) return;
+    if (daysOverdue < 0) return; // 到期日當天就要報廢（前一天已備盤，當天不能再用）
     var qty = Math.max(0, lot.qty);
     if (qty <= 0) return;
     var p = PRODUCT_MAP[lot.productId];
@@ -750,7 +750,7 @@ function buildEmail(critical, expiry, pendingDelay, qcOverdue, disposal, todaySt
       + '<th style="text-align:left;font-weight:600;border-bottom:1px solid #ddd;">品項</th>'
       + '<th style="text-align:center;font-weight:600;border-bottom:1px solid #ddd;">批號</th>'
       + '<th style="text-align:center;font-weight:600;border-bottom:1px solid #ddd;">到期日</th>'
-      + '<th style="text-align:center;font-weight:600;border-bottom:1px solid #ddd;">已逾期</th>'
+      + '<th style="text-align:center;font-weight:600;border-bottom:1px solid #ddd;">狀態</th>'
       + '<th style="text-align:center;font-weight:600;border-bottom:1px solid #ddd;">應丟棄數量</th>'
       + '<th style="text-align:center;font-weight:600;border-bottom:1px solid #ddd;">品項現有庫存</th>'
       + '</tr>';
@@ -760,7 +760,7 @@ function buildEmail(critical, expiry, pendingDelay, qcOverdue, disposal, todaySt
         + '<td style="border-bottom:1px solid #eee;font-weight:600;">' + a.name + '</td>'
         + '<td style="text-align:center;border-bottom:1px solid #eee;color:#555;">' + a.lotNumber + '</td>'
         + '<td style="text-align:center;border-bottom:1px solid #eee;color:#555;">' + a.expiryDate + '</td>'
-        + '<td style="text-align:center;border-bottom:1px solid #eee;color:#7f1d1d;font-weight:700;">已過期 ' + a.daysOverdue + ' 天</td>'
+        + '<td style="text-align:center;border-bottom:1px solid #eee;color:#7f1d1d;font-weight:700;">' + (a.daysOverdue === 0 ? '今天到期' : '已過期 ' + a.daysOverdue + ' 天') + '</td>'
         + '<td style="text-align:center;border-bottom:1px solid #eee;color:#7f1d1d;font-weight:700;">' + a.qty + ' ' + a.unit + '</td>'
         + '<td style="text-align:center;border-bottom:1px solid #eee;color:#555;">' + a.totalStock + ' ' + a.unit + '</td>'
         + '</tr>';
@@ -819,7 +819,7 @@ function buildEmail(critical, expiry, pendingDelay, qcOverdue, disposal, todaySt
   if ((disposal || []).length > 0) {
     sections.push('<div style="margin-bottom:24px;">'
       + sectionHeader('待報廢', '#7f1d1d', disposal.length, '個批號')
-      + '<p style="font-size:13px;color:#7f1d1d;margin:0 0 8px;">⚠️ 以下批號已過期且帳面庫存大於 0，請立即完成實體報廢並在系統登記，否則每日均會收到此通報。</p>'
+      + '<p style="font-size:13px;color:#7f1d1d;margin:0 0 8px;">⚠️ 以下批號已到期（含今天到期）且帳面庫存大於 0，請立即完成實體報廢並在系統登記，否則每日均會收到此通報。</p>'
       + disposalTable(disposal)
       + '</div>');
   }

@@ -1,9 +1,16 @@
 // shared.js — 品項主檔、共用函數
 // 所有 HTML 頁面引用此檔，禁止在各頁面重複定義
 
-const APP_VERSION = '26.12.08'; // 格式：YY.MM.DD
+const APP_VERSION = '26.12.08b'; // 格式：YY.MM.DD
 
 const CHANGELOG = [
+  {
+    version: '26.12.08b',
+    date: '2026-12-08',
+    changes: [
+      '【調整】批號在到期日當天就列入「待報廢」（原本是隔天），與備盤頁當天鎖定的規則一致',
+    ]
+  },
   {
     version: '26.12.08',
     date: '2026-12-08',
@@ -634,7 +641,7 @@ const DEFAULT_OIL_FORMULA   = { szuDenom:3, szuCoef:7, spCoef:5, bxCoef:5, stdCo
 const DEFAULT_HEPES_FORMULA = { lt5Coef:0.5, s69Coef:1, ge10Coef:2, ljkCoef:1, baseAdd:1, minCans:8 };
 
 // 批號可分配上限：進貨量扣掉報廢／使用／借出（加回歸還）。
-// 盤點校正（adjust）只是修總數，不扣批號；但批號過期後做的扣除視為已處理掉。
+// 盤點校正（adjust）只是修總數，不扣批號；但批號到期日起做的扣除視為已處理掉。
 function calcLotCapacity(lot, productId, changelog) {
   const expiry = (lot.expiry || '').replace(/\//g, '-');
   const delta = (changelog || []).reduce((s, log) => {
@@ -642,7 +649,7 @@ function calcLotCapacity(lot, productId, changelog) {
     const q = log.qtyDelta ?? log.qty ?? 0;
     if (['use','discard','lend','return'].includes(log.action)) return s + q;
     const t = log.tsRaw || (typeof log.ts === 'string' ? log.ts : '') || '';
-    if (log.action === 'adjust' && q < 0 && expiry && t.slice(0, 10) > expiry) return s + q;
+    if (log.action === 'adjust' && q < 0 && expiry && t.slice(0, 10) >= expiry) return s + q;
     return s;
   }, 0);
   return Math.max(0, lot.qty + delta);

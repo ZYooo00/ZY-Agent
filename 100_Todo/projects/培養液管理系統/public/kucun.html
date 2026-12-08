@@ -374,7 +374,7 @@
             <span class="text-3xl font-bold text-red-600 tabular" id="kpi-disposal-num">0</span>
             <span class="text-sm text-slate-500 mb-0.5">個批號</span>
           </div>
-          <div class="text-xs text-slate-400 mt-1">已過期且尚有庫存</div>
+          <div class="text-xs text-slate-400 mt-1">已到期且尚有庫存</div>
         </div>
       </div>
       <div id="kpi-filter-bar" class="hidden mt-3 flex items-center gap-2 text-xs text-slate-500">
@@ -687,7 +687,7 @@
 <div id="toast"></div>
 
 <script src="https://unpkg.com/html5-qrcode@2.3.8/html5-qrcode.min.js"></script>
-<script src="shared.js?v=30"></script>
+<script src="shared.js?v=31"></script>
 <script>
 const STATUS_ORDER = { crit:0, warn:1, ok:2, none:3 };
 
@@ -820,8 +820,8 @@ function calcKPIs() {
     if (!p.paused && info.target !== null && info.stockNum !== null && info.stockNum < info.target) shortageCount++;
     info.lots.forEach(lot => {
       const d = daysBetween(lot.expiry);
-      if (d !== null && d >= 0 && d <= info.orangeDays) expiringCount++;
-      if (d !== null && d < 0 && (lot.qty || 0) > 0) disposalCount++;
+      if (d !== null && d > 0 && d <= info.orangeDays) expiringCount++;
+      if (d !== null && d <= 0 && (lot.qty || 0) > 0) disposalCount++;
     });
     if (info.pending > 0) pendingCount++;
   });
@@ -969,7 +969,7 @@ function renderInventoryTable(data) {
   } else if (kpiFilter === 'expiring') {
     products = products.filter(p => {
       const info = productInfoCache[p.id];
-      return info.lots.some(l => { const d = daysBetween(l.expiry); return d !== null && d >= 0 && d <= info.orangeDays; });
+      return info.lots.some(l => { const d = daysBetween(l.expiry); return d !== null && d > 0 && d <= info.orangeDays; });
     });
   } else if (kpiFilter === 'pending') {
     products = products.filter(p => productInfoCache[p.id].pending > 0);
@@ -983,7 +983,7 @@ function renderInventoryTable(data) {
     products = products.filter(p =>
       (productInfoCache[p.id]?.lots || []).some(l => {
         const d = daysBetween(l.expiry);
-        return d !== null && d < 0 && (l.qty || 0) > 0;
+        return d !== null && d <= 0 && (l.qty || 0) > 0;
       })
     );
   }
@@ -1524,7 +1524,7 @@ function openDrawer(productId) {
       const expClr = isExpired ? '#94A3B8' : origIdx === 0 ? '#15803D' : '#1D4ED8';
       const dLabel = !isExpired && d !== null
         ? `<span style="font-size:10px;color:${d <= info.redDays ? '#DC2626' : d <= info.orangeDays ? '#D97706' : '#94A3B8'}">&nbsp;(${d}天後)</span>`
-        : (isExpired ? `<span style="font-size:10px;color:#CBD5E1">&nbsp;已過期</span>` : '');
+        : (isExpired ? `<span style="font-size:10px;color:#CBD5E1">&nbsp;已到期</span>` : '');
       const lotBg  = isExpired ? '#F8FAFC' : origIdx === 0 ? '#F0FDF4' : '#EFF6FF';
       const lotClr = isExpired ? '#CBD5E1' : origIdx === 0 ? '#15803D' : '#1D4ED8';
 
