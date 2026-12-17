@@ -11,7 +11,7 @@
 <link href="https://fonts.googleapis.com/css2?family=Figtree:wght@400;500;600;700&family=Noto+Sans+TC:wght@300;400;500;700&display=swap" rel="stylesheet">
 <script src="design.js" defer></script>
 <!-- 引入 shared.js 是為了共用 GLOBAL_SETTINGS／DEFAULT_OIL_FORMULA／DEFAULT_HEPES_FORMULA 這幾個預設值常數，避免跟 gupan.html 各自維護一份、改一邊忘改另一邊；admin.html 本身的品項/人員/廠商資料仍各自從 Firestore 讀，不吃 shared.js 的 PRODUCTS/STAFF_LIST -->
-<script src="shared.js?v=33"></script>
+<script src="shared.js?v=34"></script>
 <style>
   .admin-tab { display:flex; align-items:center; gap:8px; padding:9px 12px; border-radius:var(--r-sm); font-size:13.5px; font-weight:500; color:#64748B; cursor:pointer; transition:background .15s,color .15s; }
   .admin-tab:hover  { background:#F1F5F9; }
@@ -114,6 +114,10 @@
       <div class="admin-tab" data-tab="alerts">
         <svg fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z"/></svg>
         效期與庫存警示
+      </div>
+      <div class="admin-tab" data-tab="schedule">
+        <svg fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M8 7V3m8 4V3m-9 8h10M5 21h14a2 2 0 002-2V7a2 2 0 00-2-2H5a2 2 0 00-2 2v12a2 2 0 002 2z"/></svg>
+        廠商訂貨時程表
       </div>
     </div>
     <div class="mt-auto px-3 pt-4 border-t border-slate-100">
@@ -363,6 +367,34 @@
       </div>
     </div>
 
+    <div class="admin-panel" id="panel-schedule">
+      <div class="mb-3">
+        <h2 class="heading font-semibold text-slate-800 text-lg">廠商訂貨時程表</h2>
+        <p class="section-note mt-1">「培養液追蹤」頁的訂購梯次、預計到貨、斷貨／提早判斷都讀這裡。追蹤頁的下拉選單只顯示「今天以後」最近 6 梯，日期過了會自動往後遞延。修改後按「儲存」，追蹤頁重新整理就會套用。</p>
+      </div>
+      <div class="card mb-4">
+        <div class="card-title">弘優 H5GT（LifeGlobal）</div>
+        <div class="overflow-x-auto"><table class="w-full text-sm" id="sched-hongyou"></table></div>
+        <div class="mt-3 flex gap-2 flex-wrap">
+          <button class="btn-secondary" data-sched-add="弘優">＋ 新增一梯</button>
+          <button class="btn-primary" data-sched-save="弘優">儲存弘優時程表</button>
+          <button class="btn-secondary" data-sched-reset="弘優">還原為內建 2027 預設</button>
+        </div>
+        <p class="section-note mt-2">兩家廠商欄位相同，沒有的資訊留空白即可。到貨(迄)留空＝只有單一到貨日；弘優表上的到貨日是「客戶端最遲收貨日」，參考效期可能前後差 7 天。</p>
+      </div>
+      <div class="card">
+        <div class="card-title">亞樸 Gx-IVF／EmbryoGlue／GxTL（Vitrolife）</div>
+        <div class="overflow-x-auto"><table class="w-full text-sm" id="sched-yapu"></table></div>
+        <div class="mt-3 flex gap-2 flex-wrap">
+          <button class="btn-secondary" data-sched-add="亞樸">＋ 新增一梯</button>
+          <button class="btn-primary" data-sched-save="亞樸">儲存亞樸時程表</button>
+          <button class="btn-secondary" data-sched-reset="亞樸">還原為內建 2027 預設</button>
+        </div>
+        <p class="section-note mt-2">到貨有區間時：起日＝最樂觀、迄日＝最保守（斷貨判斷用迄日）。亞樸表上沒有效期，留空，追蹤頁會用歷史資料估算。</p>
+      </div>
+      <p class="section-note mt-3" id="sched-status"></p>
+    </div>
+
   </main>
 </div>
 
@@ -377,6 +409,7 @@ const TABS = [
   { id:'dishes',   label:'盤子與用量公式' },
   { id:'bulk',     label:'Oil／HEPES 公式設定' },
   { id:'alerts',   label:'效期與庫存警示' },
+  { id:'schedule', label:'廠商訂貨時程表' },
 ];
 
 function switchTab(id) {
@@ -407,7 +440,8 @@ import {
   getBulkFormulaConfig, upsertBulkFormula,
   getGlobalSettings, upsertGlobalSettings,
   getVendorsConfig, upsertVendor, deleteVendor,
-} from './firebase-service.js?v=21';
+  getVendorSchedule, upsertVendorSchedule,
+} from './firebase-service.js?v=22';
 
 await initFirebaseApp();
 document.getElementById('env-badge').textContent = window._isTestEnv ? '測試站' : '正式站';
@@ -953,6 +987,73 @@ document.getElementById('add-matrix-dish-btn').addEventListener('click', async (
   try { await upsertDish(newDish); } catch (e) { console.warn('[admin] 新增盤子失敗', e); }
 });
 
+// ── 廠商訂貨時程表 ──
+const SCHED_FIELDS = [['n','梯次','text'],['od','訂購截止日','date'],['a1','預計到貨(起)','date'],['a2','預計到貨(迄，選填)','date'],['exp','參考效期(選填)','date'],['note','備註(選填)','text']];
+const SCHED_COLS = {
+  '弘優': { tbl: 'sched-hongyou', cols: SCHED_FIELDS },
+  '亞樸': { tbl: 'sched-yapu',    cols: SCHED_FIELDS },
+};
+let schedData = { '弘優': [], '亞樸': [] };
+const schedClone = (o) => JSON.parse(JSON.stringify(o));
+const schedEsc = (v) => String(v == null ? '' : v).replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;');
+
+function renderSchedule() {
+  Object.entries(SCHED_COLS).forEach(([v, def]) => {
+    const rows = schedData[v];
+    document.getElementById(def.tbl).innerHTML =
+      '<tr class="text-left text-xs text-slate-500">' + def.cols.map(c => '<th class="p-1">' + c[1] + '</th>').join('') + '<th></th></tr>' +
+      rows.map((b, i) => '<tr>' + def.cols.map(([k,,type]) =>
+        '<td class="p-1"><input class="field-input" style="min-width:' + (type === 'date' ? 130 : (k === 'note' ? 200 : 60)) + 'px" type="' + type + '" value="' + schedEsc(b[k]) + '" data-sv="' + v + '" data-si="' + i + '" data-sk="' + k + '"></td>').join('') +
+        '<td class="p-1"><button class="text-red-500 text-xs" data-sdel="' + v + '" data-si="' + i + '" title="刪除這一梯">✕</button></td></tr>').join('');
+  });
+}
+function schedLoad(db) {
+  const def = schedClone(DEFAULT_VENDOR_SCHEDULE);
+  ['弘優', '亞樸'].forEach(v => { schedData[v] = (db && Array.isArray(db[v]) && db[v].length) ? schedClone(db[v]) : def[v]; });
+  renderSchedule();
+  document.getElementById('sched-status').textContent = db ? '目前使用：後台已儲存的時程表' : '目前使用：內建 2027 預設時程表（尚未在後台儲存過）';
+}
+document.getElementById('panel-schedule').addEventListener('input', (e) => {
+  const t = e.target;
+  if (t.dataset.sv) schedData[t.dataset.sv][+t.dataset.si][t.dataset.sk] = t.value;
+});
+document.getElementById('panel-schedule').addEventListener('click', async (e) => {
+  const t = e.target.closest('button'); if (!t) return;
+  if (t.dataset.sdel) { schedData[t.dataset.sdel].splice(+t.dataset.si, 1); renderSchedule(); return; }
+  if (t.dataset.schedAdd) {
+    const v = t.dataset.schedAdd, last = schedData[v][schedData[v].length - 1];
+    const n = last && /^\d+$/.test(last.n) ? String(+last.n + 1).padStart(last.n.length, '0') : '';
+    schedData[v].push({ n, od: '', a1: '', a2: '', exp: '', note: '' });
+    renderSchedule(); return;
+  }
+  if (t.dataset.schedReset) {
+    if (!confirm('確定把「' + t.dataset.schedReset + '」還原成內建 2027 預設？（尚未按儲存前不會影響追蹤頁）')) return;
+    schedData[t.dataset.schedReset] = schedClone(DEFAULT_VENDOR_SCHEDULE)[t.dataset.schedReset]; renderSchedule(); return;
+  }
+  if (t.dataset.schedSave) {
+    const v = t.dataset.schedSave;
+    const rows = schedData[v].map(b => {
+      const r = { n: String(b.n || '').trim(), od: b.od, a1: b.a1, a2: b.a2 || b.a1 };
+      if (b.exp) r.exp = b.exp;
+      if (b.note) r.note = b.note;
+      return r;
+    });
+    const bad = rows.findIndex(r => !r.n || !r.od || !r.a1);
+    if (bad >= 0) { alert('第 ' + (bad + 1) + ' 列還有空白：梯次、訂購日、到貨日都要填（可按 ✕ 刪掉不要的列）'); return; }
+    const badRange = rows.findIndex(r => r.a2 < r.a1 || r.a1 <= r.od);
+    if (badRange >= 0) { alert('第 ' + (badRange + 1) + ' 列日期順序不對：到貨日必須晚於訂購日，到貨迄日不能早於到貨起日'); return; }
+    rows.sort((x, y) => x.od < y.od ? -1 : 1);
+    schedData[v] = rows; renderSchedule();
+    try {
+      const cur = (await getVendorSchedule()) || {};
+      const out = { '弘優': cur['弘優'] || schedClone(DEFAULT_VENDOR_SCHEDULE)['弘優'], '亞樸': cur['亞樸'] || schedClone(DEFAULT_VENDOR_SCHEDULE)['亞樸'] };
+      out[v] = rows;
+      await upsertVendorSchedule(out);
+      document.getElementById('sched-status').textContent = '✅ 已儲存「' + v + '」時程表（' + rows.length + ' 梯），追蹤頁重新整理即套用';
+    } catch (err) { console.warn('[admin] 時程表儲存失敗', err); alert('儲存失敗，請檢查網路連線或是否為管理員帳號'); }
+  }
+});
+
 async function loadAllConfig() {
   let dishes;
   [staffList, groupList, vendorList, productList, dishes, reagentFormulaList, bulkFormulaList, globalSettings] = await Promise.all([
@@ -968,6 +1069,7 @@ async function loadAllConfig() {
   renderMatrixDishes();
   renderBulkFormulas();
   renderGlobalSettings();
+  try { schedLoad(await getVendorSchedule()); } catch (e) { console.warn('[admin] 時程表讀取失敗', e); schedLoad(null); }
 }
 
 const loginScreen = document.getElementById('login-screen');

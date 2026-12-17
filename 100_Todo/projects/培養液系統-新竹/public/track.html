@@ -17,7 +17,7 @@
 <script type="module">
   import { initFirebaseApp, saveJinhuoRecord, appendKucunLog as appendLog,
            getJinhuoRecords, getKucunChangelog, getKucunChangelogByRange, getLatestPandian, getPandianHistory,
-           getLatestBeipan, getOrders, getGlobalSettings, getStaffConfig, getProductsConfig } from './firebase-service.js?v=21';
+           getLatestBeipan, getOrders, getGlobalSettings, getStaffConfig, getProductsConfig, getVendorSchedule } from './firebase-service.js?v=22';
   try { await initFirebaseApp(); } catch(e) { console.error('[Firebase] 初始化失敗', e); }
   window._fb = { saveJinhuoRecord, appendLog,
                  getJinhuoRecords, getKucunChangelog, getKucunChangelogByRange, getLatestPandian, getPandianHistory,
@@ -26,6 +26,7 @@
     const settings = await getGlobalSettings();
     if (settings && typeof window.applyGlobalSettings === 'function') window.applyGlobalSettings(settings);
   } catch (e) { console.warn('[global_settings] 讀取失敗，使用內建預設', e); }
+  try { window._dbSchedule = await getVendorSchedule(); } catch (e) { console.warn('[vendor_schedule] 讀取失敗，使用內建時程表', e); }
   try {
     const rows = await getProductsConfig();
     if (typeof window.resolveProductsFromConfig === 'function') window.resolveProductsFromConfig(rows);
@@ -247,7 +248,7 @@
     </div>
   </main>
 </div>
-<script src="shared.js?v=33"></script>
+<script src="shared.js?v=34"></script>
 <script>
 let DATA = null;
 const fmtD = s => s ? s.slice(5).replace('-', '/') : '—';
@@ -463,45 +464,15 @@ const DAY = 86400000;
 const pd = (s) => new Date(s + 'T00:00:00').getTime();
 const fd = (ms) => { const d = new Date(ms); return d.getFullYear() + '-' + String(d.getMonth()+1).padStart(2,'0') + '-' + String(d.getDate()).padStart(2,'0'); };
 const mdw = (ms) => { const d = new Date(ms); return (d.getMonth()+1) + '/' + d.getDate() + '(' + '日一二三四五六'[d.getDay()] + ')'; };
-// ── 廠商 2027 年度訂貨時程表（內建）──
-// 亞樸：od＝訂貨日、a1～a2＝配送區間；弘優：od＝最終訂購日、a1＝a2＝預計到貨日（客戶端最遲收貨日，實際可能提早）、exp＝參考效期（可能前後差 7 天）
-const SCHEDULE = (() => {
-  const Y = (n, od, a1, a2, note) => ({ n, od: '2027-' + od, a1: '2027-' + a1, a2: '2027-' + a2, note: note || '' });
-  const H = (n, od, a, exp) => ({ n, od, a1: a, a2: a, exp });
-  return {
-    '亞樸': [
-      Y('01', '01-08', '01-21', '01-27', '春節前最後一梯，與下一梯到貨相隔 5 週，建議量已把這段空窗算進去'),
-      Y('02', '02-12', '02-25', '03-03'),
-      Y('03', '03-12', '03-25', '03-31'),
-      Y('04', '04-09', '04-22', '04-28'),
-      Y('05', '05-07', '05-20', '05-26'),
-      Y('06', '06-03', '06-17', '06-23'),
-      Y('07', '07-02', '07-15', '07-21'),
-      Y('08', '07-30', '08-12', '08-18'),
-      Y('09', '08-27', '09-09', '09-15'),
-      Y('10', '09-24', '10-07', '10-13'),
-      Y('11', '10-22', '11-04', '11-10'),
-      Y('12', '11-19', '12-02', '12-08'),
-      Y('13', '12-10', '12-23', '12-29'),
-    ],
-    '弘優': [
-      H('1', '2026-12-16', '2027-01-05', '2027-02-12'),
-      H('2', '2027-01-13', '2027-02-02', '2027-03-12'),
-      H('3', '2027-02-10', '2027-03-02', '2027-04-09'),
-      H('4', '2027-03-10', '2027-03-30', '2027-05-07'),
-      H('5', '2027-04-07', '2027-04-27', '2027-06-04'),
-      H('6', '2027-05-05', '2027-05-25', '2027-07-02'),
-      H('7', '2027-06-02', '2027-06-22', '2027-07-30'),
-      H('8', '2027-06-30', '2027-07-20', '2027-08-27'),
-      H('9', '2027-07-28', '2027-08-17', '2027-09-24'),
-      H('10', '2027-08-18', '2027-09-07', '2027-10-15'),
-      H('11', '2027-09-15', '2027-10-05', '2027-11-12'),
-      H('12', '2027-10-13', '2027-11-02', '2027-12-10'),
-      H('13', '2027-11-10', '2027-11-30', '2028-01-07'),
-      H('14', '2027-12-08', '2027-12-28', '2028-02-04'),
-    ],
-  };
-})();
+// ── 廠商訂貨時程表：預設值在 shared.js（DEFAULT_VENDOR_SCHEDULE），後台有存就用後台的 ──
+let SCHEDULE = DEFAULT_VENDOR_SCHEDULE;
+function applyDbSchedule() {
+  const d = window._dbSchedule;
+  if (!d) return;
+  ['亞樸', '弘優'].forEach(v => {
+    if (Array.isArray(d[v]) && d[v].length) SCHEDULE[v === '亞樸' ? '亞樸' : '弘優'] = d[v].filter(b => b && b.od && b.a1 && b.a2).sort((x, y) => x.od < y.od ? -1 : 1);
+  });
+}
 window._calcIn = window._calcIn || { sel: {}, ex: {}, ar: {} };
 (function () { try { const s = JSON.parse(localStorage.getItem('trk-inputs') || 'null'); if (s) { Object.assign(window._calcIn.ex, s.ex || {}); Object.assign(window._calcIn.ar, s.ar || {}); } } catch (e) {} })();
 const saveInputs = () => { try { localStorage.setItem('trk-inputs', JSON.stringify({ ex: window._calcIn.ex, ar: window._calcIn.ar })); } catch (e) {} };
@@ -891,6 +862,7 @@ async function loadTrack() {
   const el = document.getElementById('trkStatus');
   try {
     await new Promise(res => { if (window.__fbDone) res(); else window.addEventListener('fb-ready', res, { once: true }); });
+    applyDbSchedule();
     const now = new Date();
     const today = new Date(now.getTime() + TZ8).toISOString().slice(0, 10);
     const from = new Date(now.getTime() - 400 * 86400000).toISOString();

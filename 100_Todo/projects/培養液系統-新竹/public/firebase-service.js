@@ -701,6 +701,19 @@ export async function upsertGlobalSettings(settingsObj) {
   }, { merge: true });
 }
 
+// ── 廠商訂貨時程表（global_settings 內的 vendor_schedule 文件；沒存過回傳 null，前端用內建預設）──
+export async function getVendorSchedule() {
+  const snap = await getDoc(doc(_db, COLLECTIONS.global_settings, 'vendor_schedule'));
+  return snap.exists() ? snap.data() : null;
+}
+
+export async function upsertVendorSchedule(scheduleObj) {
+  // 整份覆蓋（不 merge），刪掉某一梯才會真的消失
+  await setDoc(doc(_db, COLLECTIONS.global_settings, 'vendor_schedule'), {
+    ...scheduleObj, updatedAt: serverTimestamp(),
+  });
+}
+
 // ── vendors_config（廠商聯絡主檔，文件 id = 廠商名稱）──
 export async function getVendorsConfig() {
   const snap = await getDocs(query(collection(_db, COLLECTIONS.vendors_config), orderBy("id", "asc")));
