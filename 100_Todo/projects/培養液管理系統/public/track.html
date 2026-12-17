@@ -71,7 +71,8 @@
   #trk .big { font-weight:700; }
   #trk .warn { color:var(--amber); font-weight:600; }
   #trk .tl { background:#fff; border:1px solid var(--line); border-radius:12px; padding:14px 18px; }
-  #trk .tlrow { display:grid; grid-template-columns:150px 1fr; align-items:center; gap:10px; margin:7px 0; }
+  #trk .seg.proj { background:repeating-linear-gradient(45deg,#60a5fa,#60a5fa 4px,#dbeafe 4px,#dbeafe 8px); }
+  #trk .tlrow { display:grid; grid-template-columns:210px 1fr; align-items:center; gap:10px; margin:7px 0; }
   #trk .tlname { font-size:12.5px; font-weight:700; }
   #trk .track { position:relative; height:22px; background:#f1f5f9; border-radius:6px; }
   #trk .seg { position:absolute; top:0; height:22px; border-radius:4px; }
@@ -79,7 +80,7 @@
   #trk .tick { position:absolute; top:-3px; width:2px; height:28px; background:var(--red); }
   #trk .dot { position:absolute; top:5px; width:12px; height:12px; border-radius:50%; background:var(--red); border:2px solid #fff; transform:translateX(-6px); }
   #trk .today { position:absolute; top:-4px; height:30px; border-left:2px dashed #475569; }
-  #trk .axis { display:grid; grid-template-columns:150px 1fr; gap:10px; }
+  #trk .axis { display:grid; grid-template-columns:210px 1fr; gap:10px; }
   #trk .axis .ticks { position:relative; height:18px; font-size:11px; color:var(--sub); }
   #trk .axis .ticks span { position:absolute; transform:translateX(-50%); }
   #trk .legend { display:flex; gap:16px; flex-wrap:wrap; font-size:12px; color:var(--sub); margin-top:10px; }
@@ -353,7 +354,22 @@ function render() {
   }
   let tl = `<div class="axis"><div></div><div class="ticks">${months.map(([k, t]) => `<span style="left:${P(k)}%">${t}</span>`).join('')}</div></div>`;
   const CLt = closure();
+  // 每批「預計還可以使用幾天」：推估用完的天數若超過效期，就以效期為準（自動到期）
+  const t0T = T(DATA.today), simLots = {};
+  simulate(cur).lots.forEach(L => { if (!L.pending && !(L.lot in simLots)) simLots[L.lot] = L; });
+  const Pm = ms => (100 * (ms - minT) / (maxT - minT));
+  const remainOf = (l) => {
+    if (l.expiry < DATA.today) return { txt: '<span class="muted">已過效期</span>' };
+    const L = simLots[l.lot];
+    if (!L || !(l.stockNow > 0)) return { txt: '' };
+    if (!L.opened) return { txt: '<span class="neg">預計用不到（整批來不及開）</span>' };
+    const expDays = dDiff(DATA.today, l.expiry), estDays = Math.max(0, Math.round((L.end - t0T) / 86400000));
+    const projTo = Math.min(L.end, T(l.expiry));
+    if (estDays > expDays) return { txt: '<span class="neg">效期只剩 ' + expDays + ' 天（' + fmtD(l.expiry) + ' 到期）</span>', from: Math.max(t0T, L.start), to: projTo };
+    return { txt: '<span style="color:#1d4ed8">預計還可用 ' + estDays + ' 天（用到 ' + mdw(L.end) + '）</span>', from: Math.max(t0T, L.start), to: projTo };
+  };
   tl += lots.map(l => {
+    const rm = remainOf(l);
     const end = l.inProgress ? DATA.today : (l.lastUse || l.firstRecv);
     let h = '';
     if (l.firstUse) {
@@ -363,13 +379,14 @@ function render() {
     } else {
       h += `<div class="seg wait" style="left:${P(l.firstRecv)}%;width:${Math.max(0.3, P(l.expiry) - P(l.firstRecv))}%" title="尚未開始使用"></div>`;
     }
+    if (rm.to > rm.from) h += `<div class="seg proj" style="left:${Pm(rm.from)}%;width:${Math.max(0.3, Pm(rm.to) - Pm(rm.from))}%" title="預計還會使用（推估，最多到效期）"></div>`;
     h += `<div class="tick" style="left:${P(l.expiry)}%" title="效期 ${l.expiry}"></div>`;
     if (l.discardDate) h += `<div class="dot" style="left:${P(l.discardDate)}%" title="整瓶過期丟 ${l.unopenedDiscard} 瓶（${l.discardDate}）"></div>`;
     if (CLt) { const l0 = Math.max(0, P(CLt.sd)), r0 = Math.min(100, P(addD(CLt.ed, 1))); if (r0 > l0) h += `<div class="seg" style="left:${l0}%;width:${r0 - l0}%;background:#fdba74;opacity:.55" title="春節休假 ${CLt.sd}～${CLt.ed}（不培養）"></div>`; }
     h += `<div class="today" style="left:${P(DATA.today)}%" title="今天"></div>`;
-    return `<div class="tlrow"><div class="tlname">${l.lot}${l.dCount > 1 ? ' · 第' + l.dIndex + '次到貨' : ''}<br><span class="muted" style="font-weight:400">訂 ${l.orderedQty ?? '—'}／收 ${l.received}／丟 ${num(l.wasteEq, 1)}</span></div><div class="track">${h}</div></div>`;
+    return `<div class="tlrow"><div class="tlname">${l.lot}${l.dCount > 1 ? ' · 第' + l.dIndex + '次到貨' : ''}<br><span class="muted" style="font-weight:400">訂 ${l.orderedQty ?? '—'}／收 ${l.received}／丟 ${num(l.wasteEq, 1)}</span>${rm.txt ? `<br><span style="font-weight:600;font-size:12px">${rm.txt}</span>` : ''}</div><div class="track">${h}</div></div>`;
   }).join('');
-  tl += `<div class="legend"><span><i style="background:#cbd5e1"></i>到貨後等待</span><span><i style="background:#3F83D1"></i>使用期間</span><span><i style="background:#bfdbfe"></i>使用結束到效期</span><span><i style="background:#dc2626"></i>效期／過期丟棄</span><span><i style="background:#fdba74"></i>春節休假（不培養）</span></div>`;
+  tl += `<div class="legend"><span><i style="background:#cbd5e1"></i>到貨後等待</span><span><i style="background:#3F83D1"></i>使用期間</span><span><i style="background:#bfdbfe"></i>使用結束到效期</span><span><i style="background:#dc2626"></i>效期／過期丟棄</span><span><i style="background:#fdba74"></i>春節休假（不培養）</span><span><i style="background:repeating-linear-gradient(45deg,#60a5fa,#60a5fa 3px,#dbeafe 3px,#dbeafe 6px)"></i>預計還會使用（推估，最多到效期）</span></div>`;
   document.getElementById('timeline').innerHTML = tl;
 
   // insight
