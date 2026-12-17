@@ -528,8 +528,9 @@ function countUntil(start, limit, iv, CL) { let o = start, n = 0; while (n < 400
 function projectEnd(start, n, iv, CL) { let o = start, end = start, cut = false; for (let i = 0; i < n; i++) { o = nextOpen(o, CL); end = bottleEnd(o, iv, CL); if (end < o + iv) cut = true; o = bottleNext(o, iv, CL); } return { end, cut }; }
 
 // 模擬：已開封那瓶 → 依效期近→遠逐瓶開（含在途貨到貨後加入、休假期間暫停）→ 算出每批號開始用／用完／來不及開
-function simulate(pid) {
-  const c = CALC[pid], t0 = pd(DATA.today), iv = c.iv * DAY, CL = closure();
+function simulate(pid, scale) {
+  scale = scale || 1; // scale＜1＝開瓶比平常快（保守估計庫存會更早用完）
+  const c0 = CALC[pid], c = Object.assign({}, c0, { iv: c0.iv * scale }), t0 = pd(DATA.today), iv = c.iv * DAY, CL = closure();
   const lots = [];
   DATA.stockLots.filter(x => x.id === pid && x.unopened > 0).sort((a, b) => (a.exp < b.exp ? -1 : 1)).forEach(x =>
     lots.push({ lot: x.lot, exp: x.exp, qty: x.unopened, left: x.unopened, arrive: t0, pending: false, opened: 0, doomed: 0, start: null, end: null, cut: false }));
@@ -568,7 +569,7 @@ function simulate(pid) {
 // 每個品項的「現況＋下一梯」完整試算
 function planOf(pid) {
   const c = CALC[pid], iv = c.iv * DAY, today = DATA.today;
-  const sim = simulate(pid), CL = sim.CL, list = schedOf(pid);
+  const sim = simulate(pid), simF = simulate(pid, 0.8), CL = sim.CL, list = schedOf(pid);
   const taken = new Set(pendingLots(pid).map(l => l.bi).filter(i => i >= 0));
   const cands = list ? list.map((b, i) => i).filter(i => list[i].od >= today && !taken.has(i)).slice(0, 6) : [];
   const sel = +window._calcIn.sel[pid];
@@ -583,6 +584,9 @@ function planOf(pid) {
   const a1 = pd(a1s), a2 = pd(a2s), Ud = pd(fd(sim.U));
   const gapMax = Math.round(workDays(Ud, a2, CL)), gapMin = Math.round(workDays(Ud, a1, CL)); // 斷貨天數不含休假日
   const earlyMin = Math.max(0, Math.round((Ud - a2) / DAY)), earlyMax = Math.max(0, Math.round((Ud - a1) / DAY));
+  const UdF = pd(fd(simF.U));  // 保守（用量多 2 成）情況下，庫存用到哪天
+  const gapFMax = Math.round(workDays(UdF, a2, CL)), gapFMin = Math.round(workDays(UdF, a1, CL));
+  const earlyFMin = Math.max(0, Math.round((UdF - a2) / DAY)), earlyFMax = Math.max(0, Math.round((UdF - a1) / DAY));
   const ready = Math.max(sim.U, a2);
   const start = nextOpen(ready, CL);
   const usable = E ? countUntil(start, pd(E) + DAY, iv, CL) : null;
@@ -592,7 +596,7 @@ function planOf(pid) {
   const pe = projectEnd(start, sug !== null ? sug : need, iv, CL);
   const waitDays = Math.max(0, Math.round((start - a2) / DAY)); // 新貨到了之後，在冰箱等多久才開
   const daysToCut = Math.round((pd(b.od) - pd(today)) / DAY);
-  return { pid, c, sim, CL, list, cands, bi, b, key, userEx, userAr, a1s, a2s, E, nextArr, a1, a2, gapMax, gapMin, earlyMin, earlyMax, ready, start, usable, need, buf, sug, end: pe.end, cutNew: pe.cut, waitDays, daysToCut };
+  return { simF, UdF, gapFMax, gapFMin, earlyFMin, earlyFMax, pid, c, sim, CL, list, cands, bi, b, key, userEx, userAr, a1s, a2s, E, nextArr, a1, a2, gapMax, gapMin, earlyMin, earlyMax, ready, start, usable, need, buf, sug, end: pe.end, cutNew: pe.cut, waitDays, daysToCut };
 }
 // 兩區共用的品項排序：庫存撐到日由近到遠（最急的在最上面）
 function orderedPlans(pids) { return pids.map(planOf).sort((x, y) => x.sim.U - y.sim.U); }
@@ -657,12 +661,16 @@ function nextTableInto(plans, tb) {
     arr += '<br><input type="date" value="' + (P.userAr || '') + '" title="手動指定到貨日（例如廠商通知改期）" onchange="setAr(\'' + P.pid + '\',\'' + P.key + '\',this.value)">'
       + (P.userAr ? ' <a href="javascript:void(0)" style="font-size:11.5px;color:var(--blue)" onclick="setAr(\'' + P.pid + '\',\'' + P.key + '\',\'\')">還原表定</a>' : '');
     // 欄 4：銜接
-    let br;
-    if (P.gapMin > 0) br = '<span class="neg">🔴 斷貨 ' + rngN(P.gapMin, P.gapMax) + ' 天</span><br><span class="muted" style="font-size:11.5px">舊庫存撐到 ' + mdw(P.sim.U) + '</span>';
-    else if (P.gapMax > 0) br = '<span class="warn">🟡 最多斷貨 ' + P.gapMax + ' 天</span><br><span class="muted" style="font-size:11.5px">看實際哪天到；舊庫存撐到 ' + mdw(P.sim.U) + '</span>';
-    else if (P.earlyMax > 0) br = '<span style="color:#166534;font-weight:600">🟢 提早 ' + rngN(P.earlyMin, P.earlyMax) + ' 天到（冰箱等開瓶）</span><br><span class="muted" style="font-size:11.5px">舊庫存撐到 ' + mdw(P.sim.U) + '</span>'
-;
-    else br = '<span style="color:#166534;font-weight:600">🟢 剛好銜接</span><br><span class="muted" style="font-size:11.5px">舊庫存撐到 ' + mdw(P.sim.U) + '</span>';
+    const alertOf = (gMin, gMax, eMin, eMax) => gMin > 0 ? '<span class="neg">🔴 斷貨 ' + rngN(gMin, gMax) + ' 天</span>'
+      : gMax > 0 ? '<span class="warn">🟡 最多斷貨 ' + gMax + ' 天（看實際哪天到）</span>'
+      : eMax > 0 ? '<span style="color:#166534;font-weight:600">🟢 充裕，提早 ' + rngN(eMin, eMax) + ' 天到（冰箱等開瓶）</span>'
+      : '<span style="color:#166534;font-weight:600">🟢 剛好銜接</span>';
+    const alMain = alertOf(P.gapMin, P.gapMax, P.earlyMin, P.earlyMax), alCons = alertOf(P.gapFMin, P.gapFMax, P.earlyFMin, P.earlyFMax);
+    let br = '<div class="muted" style="font-size:11.5px">現有庫存預計用到</div><div class="big" style="font-size:15px">' + mdw(P.sim.U) + '</div>'
+      + '<div class="muted" style="font-size:11.5px">保守估計用到 <b>' + mdw(P.simF.U) + '</b></div>'
+      + '<div class="muted" style="font-size:11.5px">新貨預計到 <b>' + (P.a1s === P.a2s ? mdw(P.a1) : mdw(P.a1) + '～' + mdw(P.a2)) + '</b></div>'
+      + '<div style="margin-top:5px">' + alMain + '</div>'
+      + (alCons !== alMain ? '<div style="font-size:11.5px;margin-top:2px"><span class="muted">保守時：</span>' + alCons + '</div>' : '');
     if (P.start > P.ready) br += '<br><span class="warn" style="font-size:11.5px">🧧 遇春節休假，要等 ' + mdw(P.start) + ' 才開始用</span>';
     if (P.waitDays >= 7) br += '<br><span class="warn" style="font-size:11.5px">新批號會先放 ' + P.waitDays + ' 天，吃掉效期</span>';
     // 欄 5：使用區間＋效期輸入
@@ -688,7 +696,7 @@ function nextNotesHTML(plans) {
   const yr = DATA.today >= '2027-11-15';
   return '<b>怎麼看這張表</b><ul>'
     + '<li>日期來自廠商 2027 年度時程表（內建），已過截止日的梯次會自動跳到下一梯；已有在途訂單的梯次也會跳過。</li>'
-    + '<li>「銜接」：🔴 舊庫存用完時新貨還沒到（斷貨）；🟢 新貨比舊庫存用完還早到，新批號要先在冰箱等，等越久越吃效期。</li>'
+    + '<li>「銜接」先列日期：現有庫存預計用到哪天、保守估計用到哪天（開瓶頻率比近 90 天多 2 成時）、新貨預計哪天到，再給警示。🔴 舊庫存用完時新貨還沒到（斷貨）；🟢 新貨比舊庫存用完還早到，新批號要先在冰箱等，等越久越吃效期。</li>'
     + '<li>亞樸到貨是一段區間，斷貨以區間最後一天保守估算；弘優表上日期是最遲收貨日，實際可能更早。廠商通知改期或實際到貨日不同時，可在「預計到貨」欄手動指定日期（以你填的為準）。</li>'
     + '<li>「建議訂購」＝ 撐到<b>再下一梯</b>到貨所需瓶數＋ 1 瓶緩衝，並且不超過新批號效期內開得完的瓶數；弘優效期自動帶表上日期，亞樸等廠商給效期後再填。</li>'
     + '<li>用完日是依近 90 天開瓶頻率推估，不是保證值；有在途貨時已一起算進去。</li>'
