@@ -86,6 +86,18 @@
   #trk .legend i { display:inline-block; width:14px; height:10px; border-radius:3px; margin-right:5px; vertical-align:middle; }
   #trk .insight { background:#fff; border:1px solid var(--line); border-left:4px solid var(--blue); border-radius:8px; padding:12px 16px; font-size:13.5px; margin-top:20px; }
   #trk input[type=date], #trk input[type=number] {border:1px solid var(--line);border-radius:6px;padding:4px 6px;font:inherit;font-size:13px}
+  #trk .sgrid { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(470px,100%),1fr)); gap:14px; margin:8px 0 6px; align-items:start; }
+  #trk .sgrid.one { grid-template-columns:1fr; }
+  #trk .scard { background:#fff; border:1px solid var(--line); border-radius:12px; overflow:hidden; }
+  #trk .scard .sh { padding:12px 16px 10px; border-bottom:1px solid var(--line); background:#fcfcff; }
+  #trk .scard .sn { font-weight:700; font-size:15px; }
+  #trk .scard .ss { font-size:14px; margin-top:3px; }
+  #trk .scard .sf { font-size:12px; color:var(--sub); margin-top:2px; }
+  #trk .scard .sfoot { padding:8px 16px; font-size:12.5px; border-top:1px solid #f1f5f9; background:#fafcff; }
+  #trk .scard .scroll table { font-size:13px; } #trk .scard td, #trk .scard th { padding:8px 8px; }
+  #trk details.ref { margin-top:22px; background:#fff; border:1px solid var(--line); border-radius:12px; padding:10px 16px; }
+  #trk details.ref summary { cursor:pointer; font-weight:700; font-size:14.5px; color:var(--ink); }
+  #trk details.ref[open] summary { margin-bottom:8px; }
   #trk .insight ul { margin:6px 0 0 18px; padding:0; }
   #trk .insight li { margin:3px 0; }
 </style>
@@ -179,24 +191,35 @@
       
   <div class="tabs" id="tabs"></div>
   <div id="pgOver">
-  <h2>④ 下單日 → 到貨日（交期）<span class="info" tabindex="0" title="怎麼看交期">!<span class="tip" id="leadNotes"></span></span></h2>
-  <p class="note">以訂單單據上的下單日，對應進貨登記的到貨日。亞樸的三個品項（Gx-IVF、GxTL、Glue）放在同一張表，同一天下的單可以直接比較。</p>
-  <div class="scroll"><table id="tLead"></table></div>
-  
-  <h3 style="font-size:14px;margin:18px 0 6px">弘優（H5GT）</h3>
-  <div class="scroll"><table id="tLead2"></table></div>
+  <h2>現有庫存與預計用完時間</h2>
+  <p class="note">每種培養液現在手上有哪些批號、各剩幾瓶、預計哪天開始用～用完；效期比用完日早的瓶子會標紅（來不及開）。排序＝庫存最快用完的排最前面。</p>
+  <div id="ovStock"></div>
 
-  <h2>⑤ 下次下單日（以交期往前推）</h2>
-  <p class="note">下單日 ＝ 庫存預估撐到的日期 − 交期。「撐到」是依目前未開封瓶數和近期開瓶頻率推算；交期用上面實際查到的天數。</p>
-  <div class="scroll"><table id="tPlan"></table></div>
+  <h2>下一梯怎麼接（依廠商 2027 時程表）</h2>
+  <p class="note">自動抓「下一個還能訂的梯次」，對照上面的庫存用完日，告訴你會不會斷貨、新批號要等多久才開、這次該訂幾瓶。品項順序和上面一致。</p>
+  <div class="scroll"><table id="ovNext"></table></div>
+  <div class="insight" id="ovNotes"></div>
 
-
-  <h2>⑥ 訂貨試算（貼上亞樸效期表後，算這次該訂幾瓶）</h2>
-  <p class="note">庫存為進頁面當下，依進貨與庫存異動紀錄即時推算（已開封那瓶以剩半瓶估計）。填「新批號效期」就會算；H5GT 沒有效期表，效期預設＝下單日＋70 天。建議量 ＝ 撐到下一批新貨到達所需瓶數，且不超過新批號效期內開得完的瓶數。</p>
-  <div class="scroll"><table id="tCalc"></table></div>
-  <div class="insight" id="calcNotes"></div>
+  <details class="ref">
+    <summary>交期紀錄（過去實際下單到到貨，參考用）<span class="info" tabindex="0" title="怎麼看交期">!<span class="tip" id="leadNotes"></span></span></summary>
+    <p class="note">以訂單單據上的下單日，對應進貨登記的到貨日。亞樸的三個品項（Gx-IVF、GxTL、Glue）放在同一張表，同一天下的單可以直接比較。</p>
+    <div class="scroll"><table id="tLead"></table></div>
+    <h3 style="font-size:14px;margin:18px 0 6px">弘優（H5GT）</h3>
+    <div class="scroll"><table id="tLead2"></table></div>
+  </details>
+  <details class="ref">
+    <summary>廠商 2027 年度時程表（系統內建，供核對）</summary>
+    <div id="schedWrap"></div>
+  </details>
   </div>
   <div id="pgProd" style="display:none">
+  <h2 style="margin-top:8px">現有庫存與預計用完時間</h2>
+  <p class="note">這個品項現在有哪些批號、各剩幾瓶、預計哪天開始用～用完；效期比用完日早的瓶子會標紅。</p>
+  <div id="pdStock"></div>
+  <h2>下一梯怎麼接（依廠商 2027 時程表）</h2>
+  <div class="scroll"><table id="pdNext"></table></div>
+  <div id="pdNotes"></div>
+
   <div class="cards" id="cards"></div>
 
   <h2>① 當初訂了幾瓶、最後丟了幾瓶</h2>
@@ -245,10 +268,11 @@ function render() {
   document.getElementById('pgOver').style.display = isOver ? '' : 'none';
   document.getElementById('pgProd').style.display = isOver ? 'none' : '';
   document.getElementById('tabs').innerHTML =
-    '<button class="tab ' + (isOver ? 'on' : '') + '" onclick="cur=\'over\';render()">總覽（交期・下次下單・訂貨試算）</button>' +
+    '<button class="tab ' + (isOver ? 'on' : '') + '" onclick="cur=\'over\';render()">總覽（庫存・下一梯・訂貨試算）</button>' +
     Object.keys(DATA.names).map(k => '<button class="tab ' + (k === cur ? 'on' : '') + '" onclick="cur=\'' + k + '\';render()">' + DATA.names[k] + '</button>').join('') +
     (isOver ? '' : '<span class="spacer"></span><label class="tog"><input type="checkbox" ' + (showAll ? 'checked' : '') + ' onchange="showAll=this.checked;render()"> 顯示全部批號（預設只看最近 5 批）</label>');
-  if (isOver) { document.getElementById('meta').textContent = '資料來源：系統即時資料｜產生日期 ' + DATA.today + '｜亞樸三品項與弘優 H5GT 的共用資訊'; return; }
+  if (isOver) { document.getElementById('meta').textContent = '資料來源：系統即時資料＋廠商 2027 年度時程表｜產生日期 ' + DATA.today + '｜亞樸三品項與弘優 H5GT 一起看'; renderOverview(); return; }
+  renderProdTop(cur);
   document.getElementById('meta').textContent =
     `資料來源：系統即時資料（進貨紀錄＋庫存異動紀錄＋12/3 備盤快照）｜產生日期 ${DATA.today}｜瓶容量 ${DATA.vol[cur]} mL｜開封後效期 ${DATA.openLife[cur]} 天`;
   const lots = shown();
@@ -403,18 +427,8 @@ function renderLead() {
   document.getElementById('tLead2').innerHTML = h2;
 }
 
-function renderPlan() {
-  let h = '<tr><th class="l">品項</th><th>庫存預估撐到</th><th>交期（一般／最慢）</th><th>最晚下單日<br><span style="font-weight:400">（用最慢交期）</span></th><th>用一般交期的下單日</th><th class="l">提醒</th></tr>';
-  Object.keys(DATA.names).forEach(pid => {
-    const c = CALC[pid], r = calcOne(pid, DATA.today, '', DATA.today, c.lead);
-    const end = fd(r.U);
-    const warn = r.doomed.map(x => '<span class="warn">' + x + '</span>').join('<br>') || '<span class="muted">—</span>';
-    h += '<tr><td class="l big">' + c.name + '</td><td>' + fmtW(end) + '</td><td>' + c.lead + '／' + c.leadMax + ' 天</td><td><b>' + fmtW(addD(end, -c.leadMax)) + '</b></td><td>' + fmtW(addD(end, -c.lead)) + '</td><td class="l" style="white-space:normal;min-width:240px">' + warn + '</td></tr>';
-  });
-  document.getElementById('tPlan').innerHTML = h;
-}
 function boot() {
-  renderLead(); renderPlan(); render(); renderCalc();
+  renderLead(); renderSchedule(); render();
   document.getElementById('leadNotes').innerHTML = '<b>怎麼看交期</b><ul><li>交期＝訂單的下單日到進貨登記的到貨日；到貨日早於或等於下單日的是補登，不納入統計。</li><li>「交期（一般／最慢）」取最近 4 次有效資料的中位數與最大值。</li><li>同一天下單的不同品項常不同時到貨，建議每個品項各自抓交期。</li></ul>';
 }
 
@@ -424,61 +438,237 @@ const DAY = 86400000;
 const pd = (s) => new Date(s + 'T00:00:00').getTime();
 const fd = (ms) => { const d = new Date(ms); return d.getFullYear() + '-' + String(d.getMonth()+1).padStart(2,'0') + '-' + String(d.getDate()).padStart(2,'0'); };
 const mdw = (ms) => { const d = new Date(ms); return (d.getMonth()+1) + '/' + d.getDate() + '(' + '日一二三四五六'[d.getDay()] + ')'; };
-function calcOne(pid, orderDate, expStr, nextOrder, lead) {
-  const c = CALC[pid], iv = c.iv * DAY, t0 = pd(orderDate);
-  const lots = DATA.stockLots.filter(x => x.id === pid && x.unopened > 0).sort((a,b) => a.exp < b.exp ? -1 : 1);
-  const open = DATA.stockLots.filter(x => x.id === pid && x.remaining > 0)[0];
-  let t = t0, doomed = [], notes = [];
-  if (open) { const left = Math.min(open.remaining / (c.vol / c.iv), c.life) * DAY; t = t0 + left; }
-  const supplyOpen = t;
-  lots.forEach(L => {
-    let ok = 0, bad = 0;
-    for (let i = 0; i < L.unopened; i++) { if (t <= pd(L.exp)) { t += iv; ok++; } else bad++; }
-    if (bad) doomed.push(L.lot + '（效期 ' + L.exp.slice(5) + '）約 ' + bad + ' 瓶來不及開');
-  });
-  const U = t;
-  const arrive = t0 + lead * DAY;
-  const E = expStr ? pd(expStr) : (c.shelf ? t0 + c.shelf * DAY : null);
-  const nextArr = pd(nextOrder) + lead * DAY;
-  const need = Math.max(0, Math.ceil((nextArr - Math.max(U, arrive)) / iv));
-  let usable = null, sug = null;
-  // 緩衝：補上「最慢交期 − 中位交期」那段天數所需瓶數（至少 1 瓶）
-  const buf = c.leadMax ? Math.max(1, Math.ceil((c.leadMax - c.lead) / c.iv)) : 0;
-  if (E) { usable = Math.max(0, Math.floor((E - Math.max(U, arrive)) / iv) + 1); sug = need > 0 ? Math.min(usable, need + buf) : 0; }
-  return { U, arrive, gap: Math.max(0, Math.round((arrive - U) / DAY)), need, buf, usable, sug, doomed, E, nextArr };
+// ── 廠商 2027 年度訂貨時程表（內建）──
+// 亞樸：od＝訂貨日、a1～a2＝配送區間；弘優：od＝最終訂購日、a1＝a2＝預計到貨日（客戶端最遲收貨日，實際可能提早）、exp＝參考效期（可能前後差 7 天）
+const SCHEDULE = (() => {
+  const Y = (n, od, a1, a2, note) => ({ n, od: '2027-' + od, a1: '2027-' + a1, a2: '2027-' + a2, note: note || '' });
+  const H = (n, od, a, exp) => ({ n, od, a1: a, a2: a, exp });
+  return {
+    '亞樸': [
+      Y('01', '01-08', '01-21', '01-27', '春節前最後一梯，與下一梯到貨相隔 5 週，建議量已把這段空窗算進去'),
+      Y('02', '02-12', '02-25', '03-03'),
+      Y('03', '03-12', '03-25', '03-31'),
+      Y('04', '04-09', '04-22', '04-28'),
+      Y('05', '05-07', '05-20', '05-26'),
+      Y('06', '06-03', '06-17', '06-23'),
+      Y('07', '07-02', '07-15', '07-21'),
+      Y('08', '07-30', '08-12', '08-18'),
+      Y('09', '08-27', '09-09', '09-15'),
+      Y('10', '09-24', '10-07', '10-13'),
+      Y('11', '10-22', '11-04', '11-10'),
+      Y('12', '11-19', '12-02', '12-08'),
+      Y('13', '12-10', '12-23', '12-29'),
+    ],
+    '弘優': [
+      H('1', '2026-12-16', '2027-01-05', '2027-02-12'),
+      H('2', '2027-01-13', '2027-02-02', '2027-03-12'),
+      H('3', '2027-02-10', '2027-03-02', '2027-04-09'),
+      H('4', '2027-03-10', '2027-03-30', '2027-05-07'),
+      H('5', '2027-04-07', '2027-04-27', '2027-06-04'),
+      H('6', '2027-05-05', '2027-05-25', '2027-07-02'),
+      H('7', '2027-06-02', '2027-06-22', '2027-07-30'),
+      H('8', '2027-06-30', '2027-07-20', '2027-08-27'),
+      H('9', '2027-07-28', '2027-08-17', '2027-09-24'),
+      H('10', '2027-08-18', '2027-09-07', '2027-10-15'),
+      H('11', '2027-09-15', '2027-10-05', '2027-11-12'),
+      H('12', '2027-10-13', '2027-11-02', '2027-12-10'),
+      H('13', '2027-11-10', '2027-11-30', '2028-01-07'),
+      H('14', '2027-12-08', '2027-12-28', '2028-02-04'),
+    ],
+  };
+})();
+window._calcIn = window._calcIn || { sel: {}, ex: {} };
+const schedOf = (pid) => SCHEDULE[CALC[pid].vendor] || null;
+const mdr = (a, b) => (fd(a) === fd(b) ? mdw(a) : mdw(a) + '～' + mdw(b));
+const rngN = (a, b) => (a === b ? a + '' : a + '～' + b);
+
+// 一筆訂單屬於哪一梯：下單日落在「上一梯截止日之後～本梯截止日（含）」
+function batchIdxOfOrder(list, orderedAt) {
+  for (let i = 0; i < list.length; i++) {
+    const from = i > 0 ? list[i - 1].od : addD(list[i].od, -28);
+    if (orderedAt > from && orderedAt <= list[i].od) return i;
+  }
+  return -1;
 }
-function renderCalc() {
-  const today = DATA.today;
-  const saved = window._calcIn || {};
-  let h = '<tr><th class="l">品項</th><th>下單日</th><th>新批號效期</th><th>預計交期(天)</th><th>下次下單日</th><th>現有庫存開始不夠／換新批號</th><th>斷貨天數</th><th>效期內最多開得完</th><th>撐到下批所需</th><th>建議訂購</th><th class="l">提醒</th></tr>';
-  ['givf','gxtl','glue','h5gt'].forEach(pid => {
-    const c = CALC[pid], s = saved[pid] || {};
-    const od = s.od || today, nx = s.nx || fd(pd(today) + 30 * DAY), ld = s.ld || c.lead, ex = s.ex || '';
-    const r = calcOne(pid, od, ex, nx, +ld);
-    const warn = []; if (r.gap > 0) warn.push('<span class="neg">到貨前會斷貨 ' + r.gap + ' 天，需提早下單或借貨</span>');
-    r.doomed.forEach(x => warn.push('<span class="warn">' + x + '</span>'));
-    if (!ex && !c.shelf) warn.push('<span class="muted">請填新批號效期</span>');
-    h += '<tr><td class="l big">' + c.name + '</td>'
-      + '<td><input type="date" data-p="' + pid + '" data-k="od" value="' + od + '"></td>'
-      + '<td><input type="date" data-p="' + pid + '" data-k="ex" value="' + ex + '" placeholder="' + (c.shelf ? '預設+70天' : '') + '"></td>'
-      + '<td><input type="number" style="width:60px" data-p="' + pid + '" data-k="ld" value="' + ld + '"></td>'
-      + '<td><input type="date" data-p="' + pid + '" data-k="nx" value="' + nx + '"></td>'
-      + '<td>' + mdw(r.U) + '</td><td>' + (r.gap || '—') + '</td>'
-      + '<td>' + (r.usable === null ? '<span class="muted">—</span>' : '<b>' + r.usable + '</b> 瓶（至 ' + mdw(r.E) + '）') + '</td>'
-      + '<td>' + r.need + ' 瓶</td>'
-      + '<td>' + (r.sug === null ? '<span class="muted">—</span>' : '<span class="badge b-g" style="font-size:15px">' + r.sug + ' 瓶</span>' + (r.buf && r.sug > 0 ? '<br><span class="muted" style="font-size:11.5px">含緩衝 ' + Math.min(r.buf, r.sug) + ' 瓶</span>' : '') + (r.usable < r.need + (r.buf || 0) && r.need > 0 ? '<br><span class="warn" style="font-size:11.5px">效期限制，不夠撐到下批</span>' : '')) + '</td>'
-      + '<td class="l" style="white-space:normal;min-width:220px">' + (warn.join('<br>') || '<span class="muted">—</span>') + '</td></tr>';
+// 已下單、還沒到貨的在途貨（對得到時程表就用表定到貨日，否則用歷史交期推估）
+function pendingLots(pid) {
+  const c = CALC[pid], list = schedOf(pid);
+  return DATA.pending.filter(p => String(p.item).replace(/^m-/, '') === pid && p.orderedAt).map(p => {
+    const bi = list ? batchIdxOfOrder(list, p.orderedAt) : -1;
+    if (bi >= 0) return { orderedAt: p.orderedAt, qty: p.qty, a1: list[bi].a1, a2: list[bi].a2, exp: list[bi].exp || null, bi, lot: '（在途訂單）' };
+    return { orderedAt: p.orderedAt, qty: p.qty, a1: addD(p.orderedAt, c.lead), a2: addD(p.orderedAt, c.leadMax), exp: null, bi: -1, lot: '（在途訂單）' };
   });
-  const tb = document.getElementById('tCalc'); tb.innerHTML = h;
-  tb.querySelectorAll('input').forEach(i => i.addEventListener('change', () => {
-    window._calcIn = window._calcIn || {}; (window._calcIn[i.dataset.p] ||= {})[i.dataset.k] = i.value; renderCalc();
-  }));
-  document.getElementById('calcNotes').innerHTML = '<b>怎麼看這張表</b><ul>'
-    + '<li>「下次下單日」預設為下單日＋30 天；你下次想訂的日子不同，就直接改。</li>'
-    + '<li>「建議訂購」不是越多越好：超過「效期內最多開得完」的瓶數，開了也來不及用，就是損耗。</li>'
-    + '<li>交期不穩只會讓「何時到貨」不確定，不會改變該訂幾瓶；交期越不穩，下單越要提早。</li>'
-    + '<li>建議量已含「緩衝」：把最慢交期比中位交期多出來的天數換算成瓶數（至少 1 瓶），避免交期偏慢時斷貨。若效期不夠放下緩衝，會標示「效期限制」。</li>'
-    + '<li>廠商實際出貨批號可能和效期表不同，到貨後用實際效期重填一次。</li></ul>';
+}
+
+// 模擬：已開封那瓶 → 依效期近→遠逐瓶開（含在途貨到貨後加入）→ 算出每批號開始用／用完／來不及開
+function simulate(pid) {
+  const c = CALC[pid], t0 = pd(DATA.today), iv = c.iv * DAY;
+  const lots = [];
+  DATA.stockLots.filter(x => x.id === pid && x.unopened > 0).sort((a, b) => (a.exp < b.exp ? -1 : 1)).forEach(x =>
+    lots.push({ lot: x.lot, exp: x.exp, qty: x.unopened, left: x.unopened, arrive: t0, pending: false, opened: 0, doomed: 0, start: null, end: null }));
+  pendingLots(pid).forEach(p =>
+    lots.push({ lot: p.lot, exp: p.exp, qty: p.qty, left: p.qty, arrive: pd(p.a2), a1: p.a1, a2: p.a2, pending: true, opened: 0, doomed: 0, start: null, end: null }));
+  let t = t0, open = null;
+  const ob = DATA.stockLots.find(x => x.id === pid && x.remaining > 0);
+  if (ob) { t = t0 + Math.min(ob.remaining / (c.vol / c.iv), c.life) * DAY; open = { start: t0, end: t }; }
+  const gaps = [];
+  for (;;) {
+    const ds = fd(t);
+    const avail = lots.filter(L => L.left > 0 && L.arrive <= t && (!L.exp || ds <= L.exp));
+    if (avail.length) {
+      avail.sort((a, b) => ((a.exp || '9999') < (b.exp || '9999') ? -1 : 1));
+      const L = avail[0]; L.left--; L.opened++;
+      if (L.start === null) L.start = t;
+      t += iv; L.end = t; continue;
+    }
+    const fut = lots.filter(L => L.left > 0 && L.arrive > t);
+    if (!fut.length) break;
+    const nt = Math.min(...fut.map(L => L.arrive));
+    gaps.push({ from: t, to: nt }); t = nt;
+  }
+  lots.forEach(L => { L.doomed = L.left; L.left = 0; });
+  return { lots, open, U: t, gaps };
+}
+
+// 每個品項的「現況＋下一梯」完整試算
+function planOf(pid) {
+  const c = CALC[pid], iv = c.iv * DAY, today = DATA.today;
+  const sim = simulate(pid), list = schedOf(pid);
+  const taken = new Set(pendingLots(pid).map(l => l.bi).filter(i => i >= 0));
+  const cands = list ? list.map((b, i) => i).filter(i => list[i].od >= today && !taken.has(i)).slice(0, 6) : [];
+  const sel = +window._calcIn.sel[pid];
+  const bi = cands.includes(sel) ? sel : (cands.length ? cands[0] : -1);
+  const b = bi >= 0 ? list[bi] : { n: '—', od: today, a1: addD(today, c.lead), a2: addD(today, c.leadMax), exp: null, note: '', fallback: true };
+  const key = pid + '|' + c.vendor + '|' + b.n;
+  const userEx = window._calcIn.ex[key] || '';
+  const E = userEx || b.exp || null;
+  const nextArr = (bi >= 0 && list[bi + 1]) ? list[bi + 1].a2 : addD(b.a2, 28);
+  const a1 = pd(b.a1), a2 = pd(b.a2), Ud = pd(fd(sim.U));
+  const gapMax = Math.max(0, Math.round((a2 - Ud) / DAY)), gapMin = Math.max(0, Math.round((a1 - Ud) / DAY));
+  const earlyMin = Math.max(0, Math.round((Ud - a2) / DAY)), earlyMax = Math.max(0, Math.round((Ud - a1) / DAY));
+  const start = Math.max(sim.U, a2);
+  const usable = E ? Math.max(0, Math.ceil((pd(E) + DAY - start) / iv)) : null;
+  const need = Math.max(0, Math.ceil((pd(nextArr) - start) / iv));
+  const buf = need > 0 ? 1 : 0;
+  const sug = E ? Math.min(usable, need + buf) : null;
+  const end = start + (sug !== null ? sug : need) * iv;
+  const daysToCut = Math.round((pd(b.od) - pd(today)) / DAY);
+  return { pid, c, sim, list, cands, bi, b, key, userEx, E, nextArr, a1, a2, gapMax, gapMin, earlyMin, earlyMax, start, usable, need, buf, sug, end, daysToCut };
+}
+// 兩區共用的品項排序：庫存撐到日由近到遠（最急的在最上面）
+function orderedPlans(pids) { return pids.map(planOf).sort((x, y) => x.sim.U - y.sim.U); }
+
+// ── A. 現有庫存與預計用完時間 ──
+function stockCardHTML(P) {
+  const { c, sim } = P;
+  let rows = '';
+  if (sim.open) rows += '<tr><td class="l"><span class="lot">（已開封那瓶）</span><br><span class="muted" style="font-size:11px">剩半瓶，系統估算</span></td><td class="muted">開封後 ' + c.life + ' 天</td><td class="muted">—</td><td>' + mdr(sim.open.start, sim.open.end) + '</td><td><span class="badge b-prog">使用中</span></td></tr>';
+  let doomedAll = 0, stockQty = 0;
+  sim.lots.forEach(L => {
+    doomedAll += L.doomed; if (!L.pending) stockQty += L.qty;
+    const label = L.pending
+      ? '<span class="lot">' + L.lot + '</span> <span class="badge b-d">在途</span><br><span class="muted" style="font-size:11px">預計 ' + fmtD(L.a1) + (L.a1 === L.a2 ? '' : '～' + fmtD(L.a2)) + ' 到</span>'
+      : '<span class="lot">' + L.lot + '</span>';
+    const exp = L.exp ? fmtD(L.exp) : '<span class="muted" style="font-size:11.5px">到貨後確認</span>';
+    let range = '<span class="muted">—</span>', st;
+    if (L.opened) range = mdw(L.start) + '～' + (L.doomed ? '<span class="neg">效期 ' + fmtD(L.exp) + ' 止</span>' : mdw(L.end));
+    if (!L.opened) st = '<span class="neg">⚠️ 整批來不及開（' + L.doomed + ' 瓶）</span>';
+    else if (L.doomed) st = '<span class="neg">⚠️ 約 ' + L.doomed + ' 瓶來不及開</span>';
+    else st = '<span style="color:#166534;font-weight:600">✅ 效期內用得完</span>';
+    rows += '<tr><td class="l">' + label + '</td><td>' + exp + '</td><td class="big">' + L.qty + '</td><td>' + range + '</td><td>' + st + '</td></tr>';
+  });
+  const pend = sim.lots.filter(L => L.pending);
+  const ivTxt = c.ivBasis === 'recent' ? '近 90 天約每 ' + num(c.iv, 1) + ' 天開 1 瓶' : '近 90 天開瓶少於 3 瓶，改以開封後效期 ' + num(c.iv, 1) + ' 天開 1 瓶推算';
+  let foot = '';
+  if (pend.length) foot += '<div class="sfoot">📦 含在途 <b>' + pend.reduce((s, L) => s + L.qty, 0) + '</b> 瓶：' + pend.map(L => L.qty + ' 瓶預計 ' + fmtD(L.a1) + (L.a1 === L.a2 ? '' : '～' + fmtD(L.a2)) + ' 到').join('、') + '</div>';
+  if (sim.gaps.length) foot += '<div class="sfoot neg">🔴 在途貨到之前會斷貨約 ' + sim.gaps.map(g => Math.round((g.to - g.from) / DAY)).reduce((a, b) => a + b, 0) + ' 天</div>';
+  return '<div class="scard"><div class="sh"><div class="sn">' + c.name + '</div>'
+    + '<div class="ss">現有庫存預計撐到 <b>' + mdw(sim.U) + '</b>　<span class="muted">未開封 ' + stockQty + ' 瓶' + (doomedAll ? '，' : '') + '</span>' + (doomedAll ? '<span class="neg">效期內開不完 ' + doomedAll + ' 瓶</span>' : '') + '</div>'
+    + '<div class="sf">' + ivTxt + '（推估）</div></div>'
+    + '<div class="scroll" style="border:none;border-radius:0"><table><tr><th class="l">批號</th><th>效期</th><th>未開封</th><th>預計開始用～用完</th><th>狀態</th></tr>' + rows + '</table></div>' + foot + '</div>';
+}
+function renderStockInto(plans, el) {
+  el.className = plans.length > 1 ? 'sgrid' : 'sgrid one';
+  el.innerHTML = plans.map(stockCardHTML).join('');
+}
+
+// ── B. 下一梯怎麼接 ──
+function nextTableInto(plans, tb) {
+  let h = '<tr><th class="l">品項</th><th>下一個訂購截止</th><th>預計到貨</th><th>跟現有庫存的銜接</th><th>新批號使用區間</th><th>建議訂購</th></tr>';
+  plans.forEach(P => {
+    const { c, b, list } = P;
+    // 欄 1：品項＋梯次選擇
+    let sel = '';
+    if (P.cands.length) sel = '<br><select onchange="setSel(\'' + P.pid + '\',this.value)" style="font-size:12px;border:1px solid var(--line);border-radius:6px;padding:2px 4px;margin-top:4px">'
+      + P.cands.map(i => '<option value="' + i + '"' + (i === P.bi ? ' selected' : '') + '>第 ' + list[i].n + ' 梯（' + fmtD(list[i].od) + ' 截止）</option>').join('') + '</select>';
+    else sel = '<br><span class="warn" style="font-size:11.5px">內建時程表已無下一梯，改用歷史交期推估</span>';
+    // 欄 2：截止日＋倒數
+    const dc = P.daysToCut;
+    const urg = P.b.fallback ? '' : dc <= 3 ? 'neg' : dc <= 7 ? 'warn' : 'muted';
+    const cutTxt = P.b.fallback ? '<span class="muted">—</span>' : '<b class="' + (dc <= 7 ? urg : '') + '">' + fmtW(b.od) + '</b><br><span class="' + urg + '" style="font-size:11.5px">' + (dc === 0 ? '就是今天' : '還有 ' + dc + ' 天') + '</span>'
+      + (b.note ? '<br><span class="warn" style="font-size:11.5px;white-space:normal;display:inline-block;max-width:200px">' + b.note + '</span>' : '');
+    // 欄 3：到貨
+    const arr = (b.a1 === b.a2 ? fmtW(b.a1) : fmtD(b.a1) + '～' + fmtW(b.a2)) + (c.vendor === '弘優' ? '<br><span class="muted" style="font-size:11px">表定最遲收貨日，可能提早</span>' : '');
+    // 欄 4：銜接
+    let br;
+    if (P.gapMin > 0) br = '<span class="neg">🔴 斷貨 ' + rngN(P.gapMin, P.gapMax) + ' 天</span><br><span class="muted" style="font-size:11.5px">舊庫存撐到 ' + mdw(P.sim.U) + '</span>';
+    else if (P.gapMax > 0) br = '<span class="warn">🟡 最多斷貨 ' + P.gapMax + ' 天</span><br><span class="muted" style="font-size:11.5px">看實際哪天到；舊庫存撐到 ' + mdw(P.sim.U) + '</span>';
+    else if (P.earlyMax > 0) br = '<span style="color:#166534;font-weight:600">🟢 提早 ' + rngN(P.earlyMin, P.earlyMax) + ' 天到（冰箱等開瓶）</span><br><span class="muted" style="font-size:11.5px">舊庫存撐到 ' + mdw(P.sim.U) + '</span>'
+      + (P.earlyMin >= 7 ? '<br><span class="warn" style="font-size:11.5px">新批號會先放 ' + P.earlyMin + ' 天，吃掉效期</span>' : '');
+    else br = '<span style="color:#166534;font-weight:600">🟢 剛好銜接</span><br><span class="muted" style="font-size:11.5px">舊庫存撐到 ' + mdw(P.sim.U) + '</span>';
+    // 欄 5：使用區間＋效期輸入
+    const exVal = P.E || '';
+    const exTag = P.userEx ? '<span class="muted" style="font-size:11px">（已手動調整）</span>' : (b.exp ? '<span class="muted" style="font-size:11px">（表定）</span>' : '');
+    let use;
+    if (P.E) use = (P.sug > 0 ? mdr(P.start, P.end) : '<span class="muted">—</span>') + '<br><span class="muted" style="font-size:11.5px">效期內最多開 ' + P.usable + ' 瓶</span>';
+    else use = '開始用 ' + mdw(P.start) + '<br><span class="muted" style="font-size:11.5px">填效期後算用完日</span>';
+    use += '<br><span style="font-size:11.5px">效期 </span><input type="date" value="' + exVal + '" onchange="setEx(\'' + P.pid + '\',\'' + P.key + '\',this.value)"> ' + exTag;
+    // 欄 6：建議量
+    let sg;
+    if (P.sug === null) sg = '<span class="muted">填效期後計算</span><br><span class="muted" style="font-size:11.5px">撐到下一梯約需 ' + P.need + ' 瓶</span>';
+    else {
+      sg = '<span class="badge b-g" style="font-size:15px">' + P.sug + ' 瓶</span>';
+      if (P.buf && P.sug > 0) sg += '<br><span class="muted" style="font-size:11.5px">含緩衝 ' + Math.min(P.buf, P.sug) + ' 瓶</span>';
+      if (P.need > 0 && P.usable < P.need + P.buf) sg += '<br><span class="warn" style="font-size:11.5px">效期限制，撐不到下一梯</span>';
+    }
+    h += '<tr><td class="l big">' + c.name + sel + '</td><td>' + cutTxt + '</td><td>' + arr + '</td><td>' + br + '</td><td>' + use + '</td><td>' + sg + '</td></tr>';
+  });
+  tb.innerHTML = h;
+}
+function nextNotesHTML(plans) {
+  const yr = DATA.today >= '2027-11-15';
+  return '<b>怎麼看這張表</b><ul>'
+    + '<li>日期來自廠商 2027 年度時程表（內建），已過截止日的梯次會自動跳到下一梯；已有在途訂單的梯次也會跳過。</li>'
+    + '<li>「銜接」：🔴 舊庫存用完時新貨還沒到（斷貨）；🟢 新貨比舊庫存用完還早到，新批號要先在冰箱等，等越久越吃效期。</li>'
+    + '<li>亞樸到貨是一段區間，斷貨以區間最後一天保守估算；弘優表上日期是最遲收貨日，實際可能更早。</li>'
+    + '<li>「建議訂購」＝ 撐到<b>再下一梯</b>到貨所需瓶數＋ 1 瓶緩衝，並且不超過新批號效期內開得完的瓶數；弘優效期自動帶表上日期，亞樸等廠商給效期後再填。</li>'
+    + '<li>用完日是依近 90 天開瓶頻率推估，不是保證值；有在途貨時已一起算進去。</li>'
+    + (yr ? '<li class="warn">時程表只到 2027 年底，快到年底請更新 2028 年的時程表。</li>' : '')
+    + '</ul>';
+}
+function setSel(pid, v) { window._calcIn.sel[pid] = v; render(); }
+function setEx(pid, key, v) { if (v) window._calcIn.ex[key] = v; else delete window._calcIn.ex[key]; render(); }
+
+// 總覽頁：全部品項（依急迫度排序）
+function renderOverview() {
+  const plans = orderedPlans(Object.keys(DATA.names));
+  renderStockInto(plans, document.getElementById('ovStock'));
+  nextTableInto(plans, document.getElementById('ovNext'));
+  document.getElementById('ovNotes').innerHTML = nextNotesHTML(plans);
+}
+// 單一品項頁：頂端放同一套元件
+function renderProdTop(pid) {
+  const plans = orderedPlans([pid]);
+  renderStockInto(plans, document.getElementById('pdStock'));
+  nextTableInto(plans, document.getElementById('pdNext'));
+  const yapu = CALC[pid].vendor === '亞樸';
+  document.getElementById('pdNotes').innerHTML = (yapu ? '<div class="note" style="margin-top:8px">亞樸三個品項同一天下單、同一梯配送；要一起比較請回「總覽」分頁。</div>' : '');
+}
+// 內建時程表（給 ZY 核對用）
+function renderSchedule() {
+  const row = (b, vendor) => '<tr><td>' + b.n + '</td><td>' + b.od.slice(0, 4) + '/' + fmtD(b.od) + '</td><td>' + (b.a1 === b.a2 ? fmtD(b.a1) : fmtD(b.a1) + '～' + fmtD(b.a2)) + '</td><td>' + (b.exp ? b.exp.slice(0, 4) + '/' + fmtD(b.exp) : '<span class="muted">—</span>') + '</td></tr>';
+  const tb = (v, title, th) => '<div style="flex:1;min-width:300px"><h3 style="font-size:14px;margin:14px 0 6px">' + title + '</h3><div class="scroll"><table><tr><th>梯</th><th>' + th + '</th><th>預計到貨</th><th>參考效期</th></tr>' + SCHEDULE[v].map(b => row(b, v)).join('') + '</table></div></div>';
+  document.getElementById('schedWrap').innerHTML = '<div style="display:flex;gap:16px;flex-wrap:wrap">' + tb('弘優', '弘優 H5GT（LifeGlobal）', '最終訂購日') + tb('亞樸', '亞樸 Gx-IVF／EmbryoGlue／GxTL（Vitrolife）', '訂貨日') + '</div>';
 }
 
 // ── 即時資料計算（由進貨紀錄＋庫存異動＋訂單算出每個批號的訂貨與損耗）──
@@ -525,7 +715,7 @@ function computeData(jinAll, clAll, orderDocs, products, today) {
     const leads = recs.slice().sort((x, y) => (x.receivedAt < y.receivedAt ? -1 : 1)).filter(r => r.orderedAt && r.receivedAt > normD(r.orderedAt)).map(r => dDiff(normD(r.orderedAt), r.receivedAt)).filter(x => x > 0);
     const recent = leads.slice(-4);
     const lead = recent.length ? Math.round(recent.slice().sort((a, b) => a - b)[recent.length >> 1]) : 20;
-    calc[pid] = { name: p.name + '（' + p.vendor + '）', iv, vol: p.bottleVol, life: p.openExpiryDays || 7, lead, leadMax: leads.length ? Math.max(...recent) : lead + 7, shelf: p.vendor === '弘優' ? 70 : undefined };
+    calc[pid] = { name: p.name + '（' + p.vendor + '）', vendor: p.vendor, ivBasis: opened90 >= 3 ? 'recent' : 'default', iv, vol: p.bottleVol, life: p.openExpiryDays || 7, lead, leadMax: leads.length ? Math.max(...recent) : lead + 7, shelf: p.vendor === '弘優' ? 70 : undefined };
     // 以批號＋到貨日＋訂單 為一次到貨
     const byLot = {};
     for (const r of recs) {
