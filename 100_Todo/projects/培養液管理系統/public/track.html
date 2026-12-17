@@ -665,12 +665,10 @@ function nextTableInto(plans, tb) {
       : gMax > 0 ? '<span class="warn">🟡 最多斷貨 ' + gMax + ' 天（看實際哪天到）</span>'
       : eMax > 0 ? '<span style="color:#166534;font-weight:600">🟢 充裕，提早 ' + rngN(eMin, eMax) + ' 天到（冰箱等開瓶）</span>'
       : '<span style="color:#166534;font-weight:600">🟢 剛好銜接</span>';
-    const alMain = alertOf(P.gapMin, P.gapMax, P.earlyMin, P.earlyMax), alCons = alertOf(P.gapFMin, P.gapFMax, P.earlyFMin, P.earlyFMax);
+    const alMain = alertOf(P.gapMin, P.gapMax, P.earlyMin, P.earlyMax);
     let br = '<div class="muted" style="font-size:11.5px">現有庫存預計用到</div><div class="big" style="font-size:15px">' + mdw(P.sim.U) + '</div>'
       + '<div class="muted" style="font-size:11.5px">保守估計用到 <b>' + mdw(P.simF.U) + '</b></div>'
-      + '<div class="muted" style="font-size:11.5px">新貨預計到 <b>' + (P.a1s === P.a2s ? mdw(P.a1) : mdw(P.a1) + '～' + mdw(P.a2)) + '</b></div>'
-      + '<div style="margin-top:5px">' + alMain + '</div>'
-      + (alCons !== alMain ? '<div style="font-size:11.5px;margin-top:2px"><span class="muted">保守時：</span>' + alCons + '</div>' : '');
+      + '<div style="margin-top:5px">' + alMain + '</div>';
     if (P.start > P.ready) br += '<br><span class="warn" style="font-size:11.5px">🧧 遇春節休假，要等 ' + mdw(P.start) + ' 才開始用</span>';
     if (P.waitDays >= 7) br += '<br><span class="warn" style="font-size:11.5px">新批號會先放 ' + P.waitDays + ' 天，吃掉效期</span>';
     // 欄 5：使用區間＋效期輸入
@@ -696,7 +694,7 @@ function nextNotesHTML(plans) {
   const yr = DATA.today >= '2027-11-15';
   return '<b>怎麼看這張表</b><ul>'
     + '<li>日期來自廠商 2027 年度時程表（內建），已過截止日的梯次會自動跳到下一梯；已有在途訂單的梯次也會跳過。</li>'
-    + '<li>「銜接」先列日期：現有庫存預計用到哪天、保守估計用到哪天（開瓶頻率比近 90 天多 2 成時）、新貨預計哪天到，再給警示。🔴 舊庫存用完時新貨還沒到（斷貨）；🟢 新貨比舊庫存用完還早到，新批號要先在冰箱等，等越久越吃效期。</li>'
+    + '<li>「銜接」先列日期：現有庫存預計用到哪天、保守估計用到哪天（開瓶頻率比近 90 天多 2 成時），再給警示（警示以「預計」日期判斷）。🔴 舊庫存用完時新貨還沒到（斷貨）；🟢 新貨比舊庫存用完還早到，新批號要先在冰箱等，等越久越吃效期。</li>'
     + '<li>亞樸到貨是一段區間，斷貨以區間最後一天保守估算；弘優表上日期是最遲收貨日，實際可能更早。廠商通知改期或實際到貨日不同時，可在「預計到貨」欄手動指定日期（以你填的為準）。</li>'
     + '<li>「建議訂購」＝ 撐到<b>再下一梯</b>到貨所需瓶數＋ 1 瓶緩衝，並且不超過新批號效期內開得完的瓶數；弘優效期自動帶表上日期，亞樸等廠商給效期後再填。</li>'
     + '<li>用完日是依近 90 天開瓶頻率推估，不是保證值；有在途貨時已一起算進去。</li>'
