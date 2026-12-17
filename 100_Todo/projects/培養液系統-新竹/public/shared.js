@@ -1,9 +1,16 @@
 // shared.js — 品項主檔、共用函數
 // 所有 HTML 頁面引用此檔，禁止在各頁面重複定義
 
-const APP_VERSION = '26.12.08c'; // 格式：YY.MM.DD
+const APP_VERSION = '26.12.17'; // 格式：YY.MM.DD
 
 const CHANGELOG = [
+  {
+    version: '26.12.17',
+    date: '2026-12-17',
+    changes: [
+      '【調整】更改培養液追蹤頁面內容',
+    ]
+  },
   {
     version: '26.12.08c',
     date: '2026-12-08',
