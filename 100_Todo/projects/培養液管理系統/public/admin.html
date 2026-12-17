@@ -380,7 +380,7 @@
           <button class="btn-primary" data-sched-save="弘優">儲存弘優時程表</button>
           <button class="btn-secondary" data-sched-reset="弘優">還原為內建 2027 預設</button>
         </div>
-        <p class="section-note mt-2">到貨日＝廠商表上「客戶端最遲收貨日」；參考效期可不填，表上註明可能前後差 7 天。</p>
+        <p class="section-note mt-2">兩家廠商欄位相同，沒有的資訊留空白即可。到貨(迄)留空＝只有單一到貨日；弘優表上的到貨日是「客戶端最遲收貨日」，參考效期可能前後差 7 天。</p>
       </div>
       <div class="card">
         <div class="card-title">亞樸 Gx-IVF／EmbryoGlue／GxTL（Vitrolife）</div>
@@ -390,7 +390,7 @@
           <button class="btn-primary" data-sched-save="亞樸">儲存亞樸時程表</button>
           <button class="btn-secondary" data-sched-reset="亞樸">還原為內建 2027 預設</button>
         </div>
-        <p class="section-note mt-2">配送區間：到貨起日＝最樂觀、迄日＝最保守（斷貨判斷用迄日）。</p>
+        <p class="section-note mt-2">到貨有區間時：起日＝最樂觀、迄日＝最保守（斷貨判斷用迄日）。亞樸表上沒有效期，留空，追蹤頁會用歷史資料估算。</p>
       </div>
       <p class="section-note mt-3" id="sched-status"></p>
     </div>
@@ -988,9 +988,10 @@ document.getElementById('add-matrix-dish-btn').addEventListener('click', async (
 });
 
 // ── 廠商訂貨時程表 ──
+const SCHED_FIELDS = [['n','梯次','text'],['od','訂購截止日','date'],['a1','預計到貨(起)','date'],['a2','預計到貨(迄，選填)','date'],['exp','參考效期(選填)','date'],['note','備註(選填)','text']];
 const SCHED_COLS = {
-  '弘優': { tbl: 'sched-hongyou', cols: [['n','梯次','text'],['od','最終訂購日','date'],['a1','預計到貨','date'],['exp','參考效期(選填)','date']] },
-  '亞樸': { tbl: 'sched-yapu',    cols: [['n','梯次','text'],['od','訂貨日','date'],['a1','到貨起','date'],['a2','到貨迄','date'],['note','備註(選填)','text']] },
+  '弘優': { tbl: 'sched-hongyou', cols: SCHED_FIELDS },
+  '亞樸': { tbl: 'sched-yapu',    cols: SCHED_FIELDS },
 };
 let schedData = { '弘優': [], '亞樸': [] };
 const schedClone = (o) => JSON.parse(JSON.stringify(o));
@@ -1022,7 +1023,7 @@ document.getElementById('panel-schedule').addEventListener('click', async (e) =>
   if (t.dataset.schedAdd) {
     const v = t.dataset.schedAdd, last = schedData[v][schedData[v].length - 1];
     const n = last && /^\d+$/.test(last.n) ? String(+last.n + 1).padStart(last.n.length, '0') : '';
-    schedData[v].push({ n, od: '', a1: '', a2: v === '亞樸' ? '' : undefined, exp: v === '弘優' ? '' : undefined });
+    schedData[v].push({ n, od: '', a1: '', a2: '', exp: '', note: '' });
     renderSchedule(); return;
   }
   if (t.dataset.schedReset) {
@@ -1032,9 +1033,9 @@ document.getElementById('panel-schedule').addEventListener('click', async (e) =>
   if (t.dataset.schedSave) {
     const v = t.dataset.schedSave;
     const rows = schedData[v].map(b => {
-      const r = { n: String(b.n || '').trim(), od: b.od, a1: b.a1, a2: v === '弘優' ? b.a1 : (b.a2 || b.a1) };
-      if (v === '弘優' && b.exp) r.exp = b.exp;
-      if (v === '亞樸' && b.note) r.note = b.note;
+      const r = { n: String(b.n || '').trim(), od: b.od, a1: b.a1, a2: b.a2 || b.a1 };
+      if (b.exp) r.exp = b.exp;
+      if (b.note) r.note = b.note;
       return r;
     });
     const bad = rows.findIndex(r => !r.n || !r.od || !r.a1);
