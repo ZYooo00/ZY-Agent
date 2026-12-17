@@ -482,7 +482,9 @@ const SCHEDULE = (() => {
     ],
   };
 })();
-window._calcIn = window._calcIn || { sel: {}, ex: {} };
+window._calcIn = window._calcIn || { sel: {}, ex: {}, ar: {} };
+(function () { try { const s = JSON.parse(localStorage.getItem('trk-inputs') || 'null'); if (s) { Object.assign(window._calcIn.ex, s.ex || {}); Object.assign(window._calcIn.ar, s.ar || {}); } } catch (e) {} })();
+const saveInputs = () => { try { localStorage.setItem('trk-inputs', JSON.stringify({ ex: window._calcIn.ex, ar: window._calcIn.ar })); } catch (e) {} };
 const schedOf = (pid) => SCHEDULE[CALC[pid].vendor] || null;
 const mdr = (a, b) => (fd(a) === fd(b) ? mdw(a) : mdw(a) + '～' + mdw(b));
 const rngN = (a, b) => (a === b ? a + '' : a + '～' + b);
@@ -576,7 +578,9 @@ function planOf(pid) {
   const userEx = window._calcIn.ex[key] || '';
   const E = userEx || b.exp || null;
   const nextArr = (bi >= 0 && list[bi + 1]) ? list[bi + 1].a2 : addD(b.a2, 28);
-  const a1 = pd(b.a1), a2 = pd(b.a2), Ud = pd(fd(sim.U));
+  const userAr = window._calcIn.ar[key] || '';
+  const a1s = userAr || b.a1, a2s = userAr || b.a2;   // 手動指定到貨日時，以指定日為準（單一日期）
+  const a1 = pd(a1s), a2 = pd(a2s), Ud = pd(fd(sim.U));
   const gapMax = Math.round(workDays(Ud, a2, CL)), gapMin = Math.round(workDays(Ud, a1, CL)); // 斷貨天數不含休假日
   const earlyMin = Math.max(0, Math.round((Ud - a2) / DAY)), earlyMax = Math.max(0, Math.round((Ud - a1) / DAY));
   const ready = Math.max(sim.U, a2);
@@ -588,7 +592,7 @@ function planOf(pid) {
   const pe = projectEnd(start, sug !== null ? sug : need, iv, CL);
   const waitDays = Math.max(0, Math.round((start - a2) / DAY)); // 新貨到了之後，在冰箱等多久才開
   const daysToCut = Math.round((pd(b.od) - pd(today)) / DAY);
-  return { pid, c, sim, CL, list, cands, bi, b, key, userEx, E, nextArr, a1, a2, gapMax, gapMin, earlyMin, earlyMax, ready, start, usable, need, buf, sug, end: pe.end, cutNew: pe.cut, waitDays, daysToCut };
+  return { pid, c, sim, CL, list, cands, bi, b, key, userEx, userAr, a1s, a2s, E, nextArr, a1, a2, gapMax, gapMin, earlyMin, earlyMax, ready, start, usable, need, buf, sug, end: pe.end, cutNew: pe.cut, waitDays, daysToCut };
 }
 // 兩區共用的品項排序：庫存撐到日由近到遠（最急的在最上面）
 function orderedPlans(pids) { return pids.map(planOf).sort((x, y) => x.sim.U - y.sim.U); }
@@ -646,7 +650,12 @@ function nextTableInto(plans, tb) {
     const cutTxt = P.b.fallback ? '<span class="muted">—</span>' : '<b class="' + (dc <= 7 ? urg : '') + '">' + fmtW(b.od) + '</b><br><span class="' + urg + '" style="font-size:11.5px">' + (dc === 0 ? '就是今天' : '還有 ' + dc + ' 天') + '</span>'
       + (b.note ? '<br><span class="warn" style="font-size:11.5px;white-space:normal;display:inline-block;max-width:200px">' + b.note + '</span>' : '');
     // 欄 3：到貨
-    const arr = (b.a1 === b.a2 ? fmtW(b.a1) : fmtD(b.a1) + '～' + fmtW(b.a2)) + (c.vendor === '弘優' ? '<br><span class="muted" style="font-size:11px">表定最遲收貨日，可能提早</span>' : '');
+    const sched = b.a1 === b.a2 ? fmtW(b.a1) : fmtD(b.a1) + '～' + fmtW(b.a2);
+    let arr = P.userAr
+      ? '<b>' + fmtW(P.userAr) + '</b><br><span class="warn" style="font-size:11px">已手動調整</span><br><span class="muted" style="font-size:11px">表定 ' + sched + '</span>'
+      : sched + (c.vendor === '弘優' ? '<br><span class="muted" style="font-size:11px">表定最遲收貨日，可能提早</span>' : '');
+    arr += '<br><input type="date" value="' + (P.userAr || '') + '" title="手動指定到貨日（例如廠商通知改期）" onchange="setAr(\'' + P.pid + '\',\'' + P.key + '\',this.value)">'
+      + (P.userAr ? ' <a href="javascript:void(0)" style="font-size:11.5px;color:var(--blue)" onclick="setAr(\'' + P.pid + '\',\'' + P.key + '\',\'\')">還原表定</a>' : '');
     // 欄 4：銜接
     let br;
     if (P.gapMin > 0) br = '<span class="neg">🔴 斷貨 ' + rngN(P.gapMin, P.gapMax) + ' 天</span><br><span class="muted" style="font-size:11.5px">舊庫存撐到 ' + mdw(P.sim.U) + '</span>';
@@ -680,7 +689,7 @@ function nextNotesHTML(plans) {
   return '<b>怎麼看這張表</b><ul>'
     + '<li>日期來自廠商 2027 年度時程表（內建），已過截止日的梯次會自動跳到下一梯；已有在途訂單的梯次也會跳過。</li>'
     + '<li>「銜接」：🔴 舊庫存用完時新貨還沒到（斷貨）；🟢 新貨比舊庫存用完還早到，新批號要先在冰箱等，等越久越吃效期。</li>'
-    + '<li>亞樸到貨是一段區間，斷貨以區間最後一天保守估算；弘優表上日期是最遲收貨日，實際可能更早。</li>'
+    + '<li>亞樸到貨是一段區間，斷貨以區間最後一天保守估算；弘優表上日期是最遲收貨日，實際可能更早。廠商通知改期或實際到貨日不同時，可在「預計到貨」欄手動指定日期（以你填的為準）。</li>'
     + '<li>「建議訂購」＝ 撐到<b>再下一梯</b>到貨所需瓶數＋ 1 瓶緩衝，並且不超過新批號效期內開得完的瓶數；弘優效期自動帶表上日期，亞樸等廠商給效期後再填。</li>'
     + '<li>用完日是依近 90 天開瓶頻率推估，不是保證值；有在途貨時已一起算進去。</li>'
     + '<li>春節休假期間不開新瓶，休假開始時用到一半的瓶子視為過期丟棄；斷貨天數不含休假日；休假中到期的批號會算成來不及開。休假日期可在上方調整。</li>'
@@ -695,7 +704,8 @@ function closureBarHTML() {
 }
 function setCl(k, v) { const c = window._calcIn.cl; c[k] = v; try { localStorage.setItem('trk-closure', JSON.stringify(c)); } catch (e) {} render(); }
 function setSel(pid, v) { window._calcIn.sel[pid] = v; render(); }
-function setEx(pid, key, v) { if (v) window._calcIn.ex[key] = v; else delete window._calcIn.ex[key]; render(); }
+function setEx(pid, key, v) { if (v) window._calcIn.ex[key] = v; else delete window._calcIn.ex[key]; saveInputs(); render(); }
+function setAr(pid, key, v) { if (v) window._calcIn.ar[key] = v; else delete window._calcIn.ar[key]; saveInputs(); render(); }
 
 // 總覽頁：全部品項（依急迫度排序）
 function renderOverview() {
