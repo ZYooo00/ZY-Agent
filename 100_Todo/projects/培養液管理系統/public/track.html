@@ -86,7 +86,8 @@
   #trk .legend i { display:inline-block; width:14px; height:10px; border-radius:3px; margin-right:5px; vertical-align:middle; }
   #trk .insight { background:#fff; border:1px solid var(--line); border-left:4px solid var(--blue); border-radius:8px; padding:12px 16px; font-size:13.5px; margin-top:20px; }
   #trk input[type=date], #trk input[type=number] {border:1px solid var(--line);border-radius:6px;padding:4px 6px;font:inherit;font-size:13px}
-  #trk .sgrid { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(470px,100%),1fr)); gap:14px; margin:8px 0 6px; align-items:start; }
+  #trk .sgrid { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:14px; margin:8px 0 6px; align-items:start; }
+  @media (max-width:1100px) { #trk .sgrid { grid-template-columns:minmax(0,1fr); } }
   #trk .sgrid.one { grid-template-columns:1fr; }
   #trk .clbar { background:#fff7ed; border:1px solid #fed7aa; border-radius:10px; padding:10px 14px; margin:8px 0 10px; font-size:13.5px; }
   #trk .scard { background:#fff; border:1px solid var(--line); border-radius:12px; overflow:hidden; }
@@ -579,10 +580,15 @@ function planOf(pid) {
   const b = bi >= 0 ? list[bi] : { n: '—', od: today, a1: addD(today, c.lead), a2: addD(today, c.leadMax), exp: null, note: '', fallback: true };
   const key = pid + '|' + c.vendor + '|' + b.n;
   const userEx = window._calcIn.ex[key] || '';
-  const E = userEx || b.exp || null;
   const nextArr = (bi >= 0 && list[bi + 1]) ? list[bi + 1].a2 : addD(b.a2, 28);
   const userAr = window._calcIn.ar[key] || '';
   const a1s = userAr || b.a1, a2s = userAr || b.a2;   // 手動指定到貨日時，以指定日為準（單一日期）
+  // 新批號效期：手動填 ＞ 廠商表定 ＞ 用過去每批「到貨時剩餘效期」的中位數估計（標示估計）
+  const hist = ((DATA.lots && DATA.lots[pid]) || []).map(r => r.shelfAtRecv).filter(x => x > 0).slice(-6);
+  const estShelf = hist.length ? Math.round(median(hist)) : null;
+  const estE = estShelf ? addD(a2s, estShelf) : null;
+  const Eraw = userEx || b.exp || null;
+  const E = Eraw || estE, isEst = !Eraw && !!estE;
   const a1 = pd(a1s), a2 = pd(a2s), Ud = pd(fd(sim.U));
   const gapMax = Math.round(workDays(Ud, a2, CL)), gapMin = Math.round(workDays(Ud, a1, CL)); // 斷貨天數不含休假日
   const earlyMin = Math.max(0, Math.round((Ud - a2) / DAY)), earlyMax = Math.max(0, Math.round((Ud - a1) / DAY));
@@ -598,7 +604,7 @@ function planOf(pid) {
   const pe = projectEnd(start, sug !== null ? sug : need, iv, CL);
   const waitDays = Math.max(0, Math.round((start - a2) / DAY)); // 新貨到了之後，在冰箱等多久才開
   const daysToCut = Math.round((pd(b.od) - pd(today)) / DAY);
-  return { simF, UdF, gapFMax, gapFMin, earlyFMin, earlyFMax, pid, c, sim, CL, list, cands, bi, b, key, userEx, userAr, a1s, a2s, E, nextArr, a1, a2, gapMax, gapMin, earlyMin, earlyMax, ready, start, usable, need, buf, sug, end: pe.end, cutNew: pe.cut, waitDays, daysToCut };
+  return { isEst, estShelf, simF, UdF, gapFMax, gapFMin, earlyFMin, earlyFMax, pid, c, sim, CL, list, cands, bi, b, key, userEx, userAr, a1s, a2s, E, nextArr, a1, a2, gapMax, gapMin, earlyMin, earlyMax, ready, start, usable, need, buf, sug, end: pe.end, cutNew: pe.cut, waitDays, daysToCut };
 }
 // 兩區共用的品項排序：依廠商分組（亞樸三品項在上、弘優在下），組內庫存撐到日由近到遠
 const vendorRank = (P) => (P.c.vendor === '亞樸' ? 0 : 1);
@@ -646,7 +652,7 @@ function nextTableInto(plans, tb) {
   const full = plans.length === 1; // 單一品項頁才展開細節提醒，總覽只看大方向
   const notes = [];
   plans.forEach(P => { if (P.b.note) { const t = P.c.vendor + ' 第 ' + P.b.n + ' 梯（' + fmtD(P.b.od) + ' 截止）：' + P.b.note; if (!notes.includes(t)) notes.push(t); } });
-  let h = '<tr><th class="l">品項</th><th>下一個訂購截止</th><th>預計到貨</th><th>跟現有庫存的銜接</th><th>新批號使用區間</th><th>建議訂購</th></tr>';
+  let h = '<tr><th class="l">品項</th><th>下一個訂購截止</th><th>預計到貨</th><th>跟現有庫存的銜接</th><th>新批號效期<br><span style="font-weight:400;font-size:11px">（可填）</span></th><th>新批號使用區間<br><span style="font-weight:400;font-size:11px">（系統算）</span></th><th>建議訂購</th></tr>';
   plans.forEach(P => {
     const { c, b, list } = P;
     // 欄 1：品項＋梯次選擇
@@ -676,25 +682,36 @@ function nextTableInto(plans, tb) {
       + '<div class="muted" style="font-size:11.5px;margin-top:3px">庫存撐到 ' + mdw(P.sim.U) + '（保守 ' + mdw(P.simF.U) + '）</div>';
     if (P.start > P.ready) br += '<br><span class="warn" style="font-size:11.5px">🧧 遇春節休假，要等 ' + mdw(P.start) + ' 才開始用</span>';
     if (P.waitDays >= 7) br += '<br><span class="warn" style="font-size:11.5px">新批號會先放 ' + P.waitDays + ' 天，吃掉效期</span>';
-    // 欄 5：使用區間＋效期輸入
-    const exVal = P.E || '';
-    const exTag = P.userEx ? '<span class="muted" style="font-size:11px">（已手動調整）</span>' : (b.exp ? '<span class="muted" style="font-size:11px">（表定）</span>' : '');
+    // 欄 5：新批號效期（要你填的／帶入的）
+    let ex;
+    if (P.userEx) ex = '<b>' + fmtW(P.userEx) + '</b><br><span class="warn" style="font-size:11px">已手動調整</span>';
+    else if (b.exp) ex = '<b>' + fmtW(b.exp) + '</b><br><span class="muted" style="font-size:11px">廠商表定</span>';
+    else if (P.isEst) ex = '<span class="muted">估計 ' + fmtW(P.E) + '</span><br><span class="muted" style="font-size:11px">依過去每批到貨約剩 ' + P.estShelf + ' 天</span>';
+    else ex = '<span class="muted">待廠商給效期</span>';
+    ex += '<br><a href="javascript:void(0)" style="font-size:11.5px;color:var(--blue)" onclick="editEx(this,' + ek + ')">✎ ' + (P.userEx || b.exp ? '改日期' : '填實際效期') + '</a>'
+      + (P.userEx ? '　<a href="javascript:void(0)" style="font-size:11.5px;color:var(--blue)" onclick="setEx(' + ek + ',\'\')">還原</a>' : '');
+    // 欄 6：新批號使用區間（系統算出來的結果）
     let use;
-    if (P.E) use = (P.sug > 0 ? mdr(P.start, P.end) : '<span class="muted">—</span>') + '<br><span class="muted" style="font-size:11.5px">效期內最多開 ' + P.usable + ' 瓶</span>' + (P.cutNew ? (full ? '<br><span class="warn" style="font-size:11.5px">🧧 休假前開的那瓶會過期丟棄</span>' : ' <span title="休假前開的那瓶會過期丟棄" style="cursor:help">🧧</span>') : '');
-    else use = '開始用 ' + mdw(P.start) + '<br><span class="muted" style="font-size:11.5px">填效期後算用完日</span>';
-    use += '<br><span style="font-size:11.5px">效期 </span><input type="date" value="' + exVal + '" onchange="setEx(\'' + P.pid + '\',\'' + P.key + '\',this.value)"> ' + exTag;
-    // 欄 6：建議量
+    if (P.E) use = (P.sug > 0 ? mdr(P.start, P.end) : '<span class="muted">—</span>') + '<br><span class="muted" style="font-size:11.5px">效期內最多開 ' + P.usable + ' 瓶' + (P.isEst ? '（依估計效期）' : '') + '</span>' + (P.cutNew ? (full ? '<br><span class="warn" style="font-size:11.5px">🧧 休假前開的那瓶會過期丟棄</span>' : ' <span title="休假前開的那瓶會過期丟棄" style="cursor:help">🧧</span>') : '');
+    else use = '開始用 ' + mdw(P.start) + '<br><span class="muted" style="font-size:11.5px">有效期後才算用完日</span>';
+    // 欄 7：建議量
     let sg;
-    if (P.sug === null) sg = '<span class="muted">填效期後計算</span><br><span class="muted" style="font-size:11.5px">撐到下一梯約需 ' + P.need + ' 瓶</span>';
+    if (P.sug === null) sg = '<span class="muted">有效期後計算</span><br><span class="muted" style="font-size:11.5px">撐到下一梯約需 ' + P.need + ' 瓶</span>';
     else {
-      sg = '<span class="badge b-g" style="font-size:15px">' + P.sug + ' 瓶</span>';
+      sg = '<span class="badge ' + (P.isEst ? 'b-a' : 'b-g') + '" style="font-size:15px">' + P.sug + ' 瓶</span>';
+      if (P.isEst) sg += '<br><span class="warn" style="font-size:11.5px">依估計效期，拿到實際效期再確認</span>';
       if (P.buf && P.sug > 0) sg += '<br><span class="muted" style="font-size:11.5px">含緩衝 ' + Math.min(P.buf, P.sug) + ' 瓶</span>';
       if (P.need > 0 && P.usable < P.need + P.buf) sg += '<br><span class="warn" style="font-size:11.5px">效期限制，撐不到下一梯</span>';
     }
-    h += '<tr><td class="l big">' + c.name + sel + '</td><td>' + cutTxt + '</td><td>' + arr + '</td><td>' + br + '</td><td>' + use + '</td><td>' + sg + '</td></tr>';
+    h += '<tr><td class="l big">' + c.name + sel + '</td><td>' + cutTxt + '</td><td>' + arr + '</td><td>' + br + '</td><td>' + ex + '</td><td>' + use + '</td><td>' + sg + '</td></tr>';
   });
   tb.innerHTML = h;
   return notes.length ? '<div class="clbar" style="margin:6px 0 8px">' + notes.map(t => '🧧 ' + t).join('<br>') + '</div>' : '';
+}
+function editEx(a, pid, key) {
+  const i = document.createElement('input'); i.type = 'date';
+  i.onchange = () => setEx(pid, key, i.value);
+  a.replaceWith(i); i.focus(); try { i.showPicker(); } catch (e) {}
 }
 function editAr(a, pid, key) {
   const i = document.createElement('input'); i.type = 'date';
@@ -707,7 +724,7 @@ function nextNotesHTML(plans) {
     + '<li>日期來自廠商 2027 年度時程表（內建），已過截止日的梯次會自動跳到下一梯；已有在途訂單的梯次也會跳過。</li>'
     + '<li>「銜接」先列日期：先看斷貨或充裕的警示（以「預計」日期判斷），下面小字是庫存撐到哪天、保守估計（開瓶頻率比近 90 天多 2 成）撐到哪天。🔴 舊庫存用完時新貨還沒到（斷貨）；🟢 新貨比舊庫存用完還早到，新批號要先在冰箱等，等越久越吃效期。</li>'
     + '<li>亞樸到貨是一段區間，斷貨以區間最後一天保守估算；弘優表上日期是最遲收貨日，實際可能更早。廠商通知改期或實際到貨日不同時，可在「預計到貨」欄手動指定日期（以你填的為準）。</li>'
-    + '<li>「建議訂購」＝ 撐到<b>再下一梯</b>到貨所需瓶數＋ 1 瓶緩衝，並且不超過新批號效期內開得完的瓶數；弘優效期自動帶表上日期，亞樸等廠商給效期後再填。</li>'
+    + '<li>「建議訂購」＝ 撐到<b>再下一梯</b>到貨所需瓶數＋ 1 瓶緩衝，並且不超過新批號效期內開得完的瓶數；弘優效期自動帶表上日期；亞樸在廠商給效期前，先用過去每批到貨時剩餘效期的中位數「估計」（灰字、琥珀色瓶數），拿到實際效期後按「✎ 填實際效期」覆蓋即可。「新批號效期」是你可以填的，「新批號使用區間」是系統算出來的結果。</li>'
     + '<li>用完日是依近 90 天開瓶頻率推估，不是保證值；有在途貨時已一起算進去。</li>'
     + '<li>春節休假期間不開新瓶，休假開始時用到一半的瓶子視為過期丟棄；斷貨天數不含休假日；休假中到期的批號會算成來不及開。休假日期可在上方調整。</li>'
     + (yr ? '<li class="warn">時程表只到 2027 年底，快到年底請更新 2028 年的時程表。</li>' : '')
